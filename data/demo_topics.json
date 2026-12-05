@@ -1,0 +1,134 @@
+{
+  "Công nghệ": [
+    [
+      "Chọn điện thoại theo nhu cầu",
+      "Một bài tập công nghệ so sánh khả năng đọc màn hình, thời lượng pin và mức bộ nhớ theo cách sử dụng."
+    ],
+    [
+      "Sao lưu dữ liệu cá nhân",
+      "Tình huống mô phỏng hướng dẫn lập danh sách tệp quan trọng và kiểm tra khả năng phục hồi từ một bản sao."
+    ],
+    [
+      "Tìm hiểu phần mềm mã nguồn mở",
+      "Bài tập đọc giấy phép và xem tài liệu trước khi chọn một phần mềm mã nguồn mở."
+    ],
+    [
+      "Đọc thông số chip",
+      "Bản tin mô phỏng phân biệt thông số chip, hiệu năng thực tế và nhu cầu sử dụng."
+    ],
+    [
+      "Quản lý quyền riêng tư trên thiết bị",
+      "Bài tập công nghệ xem lại quyền ứng dụng và ghi chú quyền nào cần cho từng tính năng."
+    ]
+  ],
+  "Trí tuệ nhân tạo": [
+    [
+      "Đánh giá câu trả lời của AI",
+      "Bài tập mô phỏng chấm một câu trả lời AI theo độ bám nguồn, mức liên quan và cách trình bày. Người học ghi lại những điểm cần tra cứu thêm."
+    ],
+    [
+      "Thử nghiệm mô hình ngôn ngữ cục bộ",
+      "Tình huống mô phỏng chạy một mô hình ngôn ngữ trên máy cá nhân và quan sát tốc độ, bộ nhớ cùng cách định dạng kết quả."
+    ],
+    [
+      "Đọc nguồn trước khi dùng bản tóm tắt AI",
+      "Bài tập đối chiếu bản tóm tắt AI với mô tả RSS và đánh dấu các thông tin thiếu căn cứ."
+    ],
+    [
+      "Chia vai trong nhóm tác tử AI",
+      "Ví dụ mô phỏng giao cho một tác tử thu thập nguồn và một tác tử biên tập, với dữ liệu đầu ra kiểm tra được."
+    ],
+    [
+      "Chọn công cụ theo mục tiêu AI",
+      "Bài tập mô phỏng lập kế hoạch riêng cho một bản tin chữ và một podcast rồi kiểm tra công cụ đã chọn."
+    ]
+  ],
+  "Lập trình": [
+    [
+      "Viết bài kiểm thử Python",
+      "Tình huống mô phỏng kiểm tra một hàm Python với đầu vào rỗng, đầu vào thường và dữ liệu bị lặp."
+    ],
+    [
+      "Đọc thay đổi trên GitHub",
+      "Bài tập xem phần thay đổi của mã nguồn và kiểm tra một chức năng từ lệnh chạy thông thường."
+    ],
+    [
+      "Tách một hàm lập trình dễ kiểm tra",
+      "Ví dụ mô phỏng đặt tên đầu vào và đầu ra để người học kiểm tra kết quả độc lập."
+    ],
+    [
+      "Lưu cấu hình lập trình ngoài mã nguồn",
+      "Bài tập dùng biến môi trường cho cấu hình và giữ giá trị bí mật ngoài kho mã."
+    ],
+    [
+      "Xử lý dữ liệu JSON trong Python",
+      "Ví dụ Python xác thực các trường bắt buộc trước khi sử dụng dữ liệu từ bên ngoài."
+    ]
+  ],
+  "Kinh doanh": [
+    [
+      "Lập dự toán kinh doanh",
+      "Tình huống mô phỏng phân nhóm chi phí và các giả định doanh thu cho một dự án."
+    ],
+    [
+      "Khảo sát nhu cầu thị trường",
+      "Bài tập mô phỏng tìm câu hỏi khảo sát khách hàng và ghi nhận phản hồi theo nhóm."
+    ],
+    [
+      "Đọc kết quả kinh doanh",
+      "Ví dụ mô phỏng phân biệt doanh thu, chi phí và lợi nhuận trong một bảng kết quả."
+    ],
+    [
+      "Theo dõi dòng tiền doanh nghiệp",
+      "Bài tập mô phỏng lên lịch các khoản thu và chi để thấy những thời điểm cần chú ý."
+    ],
+    [
+      "So sánh phương án đầu tư",
+      "Ví dụ mô phỏng liệt kê chi phí và lợi ích kỳ vọng của hai lựa chọn đầu tư."
+    ]
+  ],
+  "Giáo dục": [
+    [
+      "Chuẩn bị kế hoạch học tập",
+      "Tình huống mô phỏng giúp học sinh chia thời gian ôn tập và tự đánh giá kết quả."
+    ],
+    [
+      "Đọc thông tin tuyển sinh",
+      "Bài tập so sánh các yêu cầu tuyển sinh từ tài liệu mẫu và ghi lại câu hỏi còn thiếu."
+    ],
+    [
+      "Đánh giá hoạt động giáo dục theo nhóm",
+      "Ví dụ mô phỏng sử dụng tiêu chí đánh giá đóng góp trong một bài tập nhóm."
+    ],
+    [
+      "Tìm hiểu chương trình đại học",
+      "Bài tập đọc mô tả chương trình đại học và so sánh các học phần theo mục tiêu cá nhân."
+    ],
+    [
+      "Góp ý bài làm của sinh viên",
+      "Ví dụ mô phỏng nhận xét trên tiêu chí công khai và chỉ rõ phần sinh viên cần cải thiện."
+    ]
+  ],
+  "Thể thao": [
+    [
+      "Phân tích tình huống bóng đá",
+      "Tình huống bóng đá mô phỏng quan sát vị trí của cầu thủ trong một pha phối hợp."
+    ],
+    [
+      "Lập lịch tập thể thao",
+      "Ví dụ mô phỏng chuẩn bị lịch tập và theo dõi mục tiêu của từng buổi."
+    ],
+    [
+      "Ghi chép một trận đấu",
+      "Bài tập mô phỏng sắp xếp các mốc trận đấu theo thứ tự để tập viết bản tin."
+    ],
+    [
+      "Tìm hiểu cách tính điểm quần vợt",
+      "Ví dụ mô phỏng theo dõi điểm số và diễn biến của một ván quần vợt."
+    ],
+    [
+      "Chuẩn bị bản tin thể thao",
+      "Bài tập mô phỏng dùng bảng kết quả có sẵn để viết một bản tin thể thao có ghi nguồn."
+    ]
+  ]
+}

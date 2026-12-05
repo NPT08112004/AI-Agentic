@@ -1,0 +1,72 @@
+{
+  "Công nghệ": [
+    [
+      "VnExpress",
+      "https://vnexpress.net/rss/khoa-hoc-cong-nghe.rss"
+    ],
+    [
+      "Thanh Niên",
+      "https://thanhnien.vn/rss/cong-nghe.rss"
+    ]
+  ],
+  "Trí tuệ nhân tạo": [
+    [
+      "TechCrunch AI",
+      "https://techcrunch.com/category/artificial-intelligence/feed/"
+    ],
+    [
+      "VnExpress",
+      "https://vnexpress.net/rss/khoa-hoc-cong-nghe.rss"
+    ]
+  ],
+  "Lập trình": [
+    [
+      "GitHub Blog",
+      "https://github.blog/feed/"
+    ],
+    [
+      "Hacker News",
+      "https://hnrss.org/frontpage"
+    ]
+  ],
+  "Kinh doanh": [
+    [
+      "VnExpress",
+      "https://vnexpress.net/rss/kinh-doanh.rss"
+    ],
+    [
+      "Thanh Niên",
+      "https://thanhnien.vn/rss/kinh-te.rss"
+    ]
+  ],
+  "Giáo dục": [
+    [
+      "VnExpress",
+      "https://vnexpress.net/rss/giao-duc.rss"
+    ],
+    [
+      "Thanh Niên",
+      "https://thanhnien.vn/rss/giao-duc.rss"
+    ]
+  ],
+  "Thể thao": [
+    [
+      "VnExpress",
+      "https://vnexpress.net/rss/the-thao.rss"
+    ],
+    [
+      "Thanh Niên",
+      "https://thanhnien.vn/rss/the-thao.rss"
+    ]
+  ],
+  "fallback": [
+    [
+      "Thanh Niên",
+      "https://thanhnien.vn/rss/home.rss"
+    ],
+    [
+      "VnExpress",
+      "https://vnexpress.net/rss/tin-moi-nhat.rss"
+    ]
+  ]
+}
