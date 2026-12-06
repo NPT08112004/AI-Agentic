@@ -1,6 +1,6 @@
 # Research Agent
 
-Research Agent tìm tin theo từ khóa, khoảng thời gian, ngôn ngữ và số lượng từ 1 đến 5. Tùy chọn **Nguồn và bộ lọc Research** có trên các trang hiện tại.
+Research Agent tìm tin theo từ khóa, khoảng thời gian, ngôn ngữ và số lượng từ 1 đến 5. Mở **Tùy chọn tìm tin** trên giao diện để đổi các thiết lập nguồn.
 
 | Chế độ | Nguồn và cách dùng |
 | --- | --- |
@@ -12,10 +12,10 @@ Research Agent tìm tin theo từ khóa, khoảng thời gian, ngôn ngữ và s
 
 ## Chạy ứng dụng
 
-1. Chạy `.\run.bat`. Google News là nguồn mặc định và đọc RSS thật. Cấu hình `DEMO_MODE` áp dụng khi chọn chế độ RSS hiện tại.
-2. Trên Nhiệm vụ 13 hoặc Media Studio, mở **Nguồn và bộ lọc Research**, chọn nguồn, nhập từ khóa và đặt bộ lọc.
-3. Trong Media Studio, chọn định dạng, bấm **Nghiên cứu và xem nguồn**. Kiểm tra ngày, nội dung, điểm và đường dẫn trong phần xem trước. Bấm **Xuất bản tin đã duyệt** để xuất văn bản, podcast, video hoặc cả hai.
-4. Automation có cùng bộ lọc. Sao chép lệnh từ **Lệnh chạy định kỳ** vào PowerShell. Tiến trình terminal giữ lịch và lưu URL cùng tiêu đề chuẩn hóa để bỏ qua bản tin đã xử lý.
+1. Chạy `.\run.bat`. **Google và các báo** là nguồn mặc định ở trang **Đọc tin** và **Video & podcast**. Tùy chọn **Chỉ chọn tin có nội dung** giúp loại các mục chỉ có tiêu đề. Chọn **Nguồn có sẵn** nếu muốn dùng chế độ mô phỏng đã bật qua `DEMO_MODE`.
+2. Nhập chủ đề ở trang chính. Mở **Tùy chọn tìm tin** khi cần đổi nguồn, số tin, ngôn ngữ hoặc khoảng thời gian.
+3. Trong **Video & podcast**, chọn định dạng và bấm **Xem bản tin trước khi tạo**. Mở chi tiết nguồn nếu cần, rồi bấm nút tạo tệp.
+4. Trong **Lên lịch**, dùng **Bật lịch** để chạy ngay trong ứng dụng. Lệnh PowerShell nằm trong **Tùy chọn chạy độc lập** nếu cần chạy riêng.
 
 ## Google Search Grounding
 
@@ -53,4 +53,4 @@ Dùng `--no-crawl` để chỉ đọc dữ liệu feed hoặc `--output text` �
 - `partial_article` dùng phần bài công khai mà trình đọc lấy được. `full_article` chỉ gắn khi nhà xuất bản khai báo nội dung bài và quyền đọc công khai trong metadata của bài. Trong cả hai trường hợp, phần dùng để biên tập được giới hạn độ dài.
 - `grounded_research` dùng metadata từ Google Search. Danh sách trích dẫn dựa trên nguồn có liên kết với đoạn văn bản trong metadata.
 - `published_at` ghi ngày có trong RSS hoặc ngày nhà xuất bản công bố. Khi thiếu, kết quả ghi rõ chưa xác minh ngày. Điểm chất lượng đo số lượng, độ liên quan, nguồn, ngày và mức dữ liệu có thể đối chiếu.
-- Tin cùng tiêu đề chuẩn hóa được gộp và giữ các đường dẫn nguồn khác nhau. Kết quả trả về số lượng thực tế. Nếu Google News chỉ cung cấp tiêu đề và liên kết hợp lệ, Media Studio có nút **Xuất dạng điểm tiêu đề**. Video, podcast và caption ghi rõ định dạng và giữ nguồn của từng tin. Chọn một lượt đã lưu trong Thư viện để xuất lại từ các tiêu đề đó. Dùng tùy chọn `--headline-digest` với lệnh Nhiệm vụ 16 để xuất cùng định dạng từ terminal.
+- Tin cùng tiêu đề chuẩn hóa được gộp và giữ các đường dẫn nguồn khác nhau. Kết quả trả về số lượng thực tế. Nếu Google News chỉ cung cấp tiêu đề và liên kết hợp lệ, Giao diện ghi chú rằng tệp sẽ đọc tiêu đề và nêu tên nguồn. Video, podcast và caption ghi rõ định dạng và giữ nguồn của từng tin. Chọn một lượt đã lưu trong Thư viện để xuất lại từ các tiêu đề đó. Dùng tùy chọn `--headline-digest` với lệnh Nhiệm vụ 16 để xuất cùng định dạng từ terminal.

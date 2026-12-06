@@ -1,8 +1,6 @@
 import argparse
-
-from core.research_options import add_research_args, research_options
-import os
 import hashlib
+import os
 import re
 import time
 from contextlib import contextmanager
@@ -10,9 +8,12 @@ from datetime import datetime
 
 import schedule
 
+from agents.editor_agent import as_headline_digest
 from agents.research_agent import article_identity
 from core.ai_provider import AIProvider
 from core.pipeline import run_agents
+from core.quality_checker import can_export_headline_digest, has_media_evidence
+from core.research_options import add_research_args, research_options
 from core.storage import OUTPUTS, RunLog, new_run, read_json, timestamp, write_json
 
 
@@ -20,8 +21,8 @@ from core.storage import OUTPUTS, RunLog, new_run, read_json, timestamp, write_j
 def job_lock(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as stream:
-        stream.seek(0)
-        if stream.read(1) == b"":
+        stream.seek(0, os.SEEK_END)
+        if stream.tell() == 0:
             stream.write(b"0")
             stream.flush()
         stream.seek(0)
@@ -39,6 +40,26 @@ def job_lock(path):
         yield True
 
 
+def complete_pending_media(state_path, state, record, log):
+    from services.publisher import export_bundle
+
+    run_name = state["pending_media"]
+    if not isinstance(run_name, str) or not re.fullmatch(r"task14_\d{8}_\d{6}_[0-9a-f]{8}", run_name):
+        raise RuntimeError("Mã lượt xuất media đang chờ không hợp lệ.")
+    folder = OUTPUTS / run_name
+    path = folder / "news.json"
+    edition = read_json(path)
+    if not edition:
+        raise RuntimeError(f"Không tìm thấy bản tin đã lưu cho lượt {run_name}.")
+    record.update(file=str(path), media_status="pending", media_run=run_name)
+    required = [folder / name for name in ("podcast.mp3", "video.mp4", "caption.txt", "sources.txt")]
+    if not all(file.is_file() and file.stat().st_size > 0 for file in required):
+        export_bundle(edition, folder, log)
+    state["pending_media"] = None
+    write_json(state_path, state)
+    record["media_status"] = "ready"
+
+
 def run_once(topic, media=False, log=None, *, research=None):
     log = log or RunLog()
     started = timestamp()
@@ -48,27 +69,48 @@ def run_once(topic, media=False, log=None, *, research=None):
     try:
         ai = AIProvider(log, live=bool(research and research.live))
         topic_key = hashlib.sha256(topic.strip().casefold().encode()).hexdigest()[:20]
-        state_dir = OUTPUTS / "automation"
         source_mode = "demo" if ai.mode == "demo" else "rss"
-        state = state_dir / f"{source_mode}_{topic_key}.json"
-        with job_lock(state.with_suffix(".lock")) as acquired:
-            if acquired:
-                seen = set(read_json(state, []))
-                result = run_agents(topic, log, ai, seen, research=research)
-                urls = {item["url"] for item in result["items"]}
-                record.update(count=len(urls), ai_calls=ai.calls, demo=result["demo"])
-                if urls:
-                    path = folder / "news.json"
-                    write_json(path, result)
-                    record["file"] = str(path)
-                    if media:
-                        from services.publisher import export_bundle
-                        export_bundle(result, folder, log)
-                    aliases = set().union(*(article_identity(item) for item in result["items"]))
-                    write_json(state, sorted(seen | urls | aliases))
-                record["status"] = "ok" if urls else "no_new"
-            else:
+        state_path = OUTPUTS / "automation" / f"{source_mode}_{topic_key}.json"
+        with job_lock(state_path.with_suffix(".lock")) as acquired:
+            if not acquired:
                 record["status"] = "busy"
+            else:
+                state = read_json(state_path, {})
+                # Older releases stored only the list of processed URLs and titles.
+                if isinstance(state, list):
+                    state = {"seen": state}
+                if media and state.get("pending_media"):
+                    record.update(ai_calls=0, demo=ai.mode == "demo", news_status="reused", media_retry=True)
+                    log("Automation", "Thử xuất lại media từ bản tin đã lưu.")
+                    complete_pending_media(state_path, state, record, log)
+                    record["status"] = "ok"
+                else:
+                    seen = set(state.get("seen", []))
+                    edition = run_agents(topic, log, ai, seen, research=research)
+                    items = edition["items"]
+                    record.update(count=len(items), ai_calls=ai.calls, demo=edition["demo"],
+                                  news_status="saved" if items else "no_new")
+                    if items:
+                        if media and can_export_headline_digest(edition):
+                            edition = as_headline_digest(edition)
+                        path = folder / "news.json"
+                        if media:
+                            edition["media_output"] = "both"
+                        write_json(path, edition)
+                        record["file"] = str(path)
+                        state["seen"] = sorted(seen.union(*(article_identity(item) for item in items)))
+                        can_render = media and (
+                            has_media_evidence(edition) or edition.get("media_kind") == "headline_digest"
+                        )
+                        if can_render:
+                            state["pending_media"] = folder.name
+                        write_json(state_path, state)
+                        if can_render:
+                            complete_pending_media(state_path, state, record, log)
+                        elif media:
+                            record["media_status"] = "skipped"
+                            log("Automation", "Đã lưu bản tin văn bản. Dữ liệu nguồn chưa đủ để tạo media.")
+                    record["status"] = "ok" if items else "no_new"
     except Exception as error:
         record["error"] = str(error)
         log("Lỗi", record["error"])
@@ -96,6 +138,7 @@ def main():
     parser.add_argument("--media", action="store_true")
     add_research_args(parser)
     args = parser.parse_args()
+
     try:
         research = research_options(args)
     except ValueError as error:

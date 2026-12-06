@@ -10,7 +10,7 @@ from urllib.robotparser import RobotFileParser
 from core.rss_service import plain
 
 BOT = "AI-News-Studio"
-MAX_PAGE = 350_000
+MAX_PAGE = 850_000
 
 
 def _read_public(url, limit):
@@ -123,7 +123,7 @@ def crawl_article(url):
             text = plain(text) or parser.meta.get("og:description", "")
             if not text.strip():
                 return {}
-            return {"url": url, "description": text[:620], "content_type": "full_article" if full else "partial_article",
+            return {"url": url, "description": text[:850], "content_type": "full_article" if full else "partial_article",
                     "published": parser.meta.get("article:published_time") or record.get("datePublished")}
     except (OSError, ValueError, LookupError, http.client.HTTPException):
         return {}

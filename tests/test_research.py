@@ -183,6 +183,36 @@ def test_hybrid_fallback_uses_public_feeds_and_bound(setup, monkeypatch):
     assert result[0]["key_facts"][0]["source_url"] == result[0]["source_url"]
 
 
+def test_detailed_research_prefers_publisher_content_and_builds_spoken_points(setup, monkeypatch):
+    from core.pipeline import build_edition
+
+    headline = story("Python update without excerpt", 1, channel="google-news", description="")
+    publisher_story = story("Python runtime release", 2)
+    description = (
+        "The new Python release improves startup diagnostics for command-line tools. "
+        "The documentation explains how developers can enable traces when troubleshooting imports. "
+        "Tool maintainers can review the compatibility sections before updating."
+    )
+    monkeypatch.setattr(research, "google_news", lambda *args: [headline])
+    monkeypatch.setattr(research.NewsAgent, "collect", lambda *args, **kwargs: [publisher_story])
+    reads = []
+
+    def read_article(url):
+        reads.append(url)
+        return {"description": description, "content_type": "partial_article",
+                "published": publisher_story["published"]}
+
+    monkeypatch.setattr(research, "crawl_article", read_article)
+    result = build_edition("Python", log(), research=ResearchOptions("hybrid", count=2, require_content=True))
+    assert len(result["items"]) == 1 and reads == [publisher_story["url"]]
+    assert result["research"]["require_content"]
+    item = result["items"][0]
+    assert item["url"] == publisher_story["url"] and item["content"] == description
+    assert len(item["main_points"]) == 3
+    assert item["main_points"][1] in result["podcast_script"][1]
+    assert "without excerpt" not in result["podcast_script"][1]
+
+
 def test_date_dedup_and_related_sources(setup):
     agent = research.ResearchAgent(ai_provider.AIProvider(log()), log(), ResearchOptions("rss", days=3))
     rows = [
@@ -228,6 +258,61 @@ def test_automation_filters_republished_headlines(setup, monkeypatch):
     second = task14.run_once("Python", research=options, log=log())
     assert second["status"] == "no_new"
     assert second["ai_calls"] == 0
+
+
+def test_automation_retries_headline_media_from_saved_edition(setup, monkeypatch):
+    source_calls = []
+    audio_calls = []
+
+    def google_news(*args):
+        source_calls.append(args)
+        return [story(f"Python release {number}", number, description="") for number in range(1, 6)]
+
+    async def synthesize(lines, tracks, voice):
+        audio_calls.append(lines)
+        if len(audio_calls) == 1:
+            raise RuntimeError("Edge TTS unavailable")
+        for track in tracks:
+            audio_service.ffmpeg("-f", "lavfi", "-i", "sine=frequency=400:sample_rate=24000",
+                                 "-t", "0.35", track.name, cwd=track.parent)
+        return voice
+
+    monkeypatch.setattr(research, "google_news", google_news)
+    monkeypatch.setattr(audio_service, "synthesize", synthesize)
+    monkeypatch.setenv("VIDEO_SMALL", "true")
+    options = ResearchOptions("google-news", count=5)
+    first = task14.run_once("Python", media=True, research=options, log=log())
+    assert (first["status"], first["news_status"], first["media_status"], first["count"]) == (
+        "error", "saved", "pending", 5,
+    )
+    folder = setup / first["media_run"]
+    saved = storage.read_json(folder / "news.json")
+    assert saved["media_kind"] == "headline_digest" and len(saved["items"]) == 5
+    assert not (folder / "podcast.mp3").exists()
+    call_count = len(source_calls)
+
+    retry = task14.run_once("Python", media=True, research=options, log=log())
+    assert (retry["status"], retry["media_status"], retry["count"], retry["ai_calls"]) == ("ok", "ready", 0, 0)
+    assert retry["media_retry"] and retry["file"] == first["file"]
+    assert retry["media_run"] == first["media_run"]
+    assert len(source_calls) == call_count and audio_calls[0] == audio_calls[1]
+    assert (folder / "podcast.mp3").stat().st_size and (folder / "video.mp4").stat().st_size
+    assert "https://example.com/5" in (folder / "caption.txt").read_text(encoding="utf-8")
+    audio_service.ffmpeg("-i", "video.mp4", "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-", cwd=folder)
+
+    repeated = task14.run_once("Python", media=True, research=options, log=log())
+    assert repeated["status"] == "no_new" and len(audio_calls) == 2
+
+
+def test_automation_preserves_legacy_seen_list(setup, monkeypatch):
+    import hashlib
+
+    key = hashlib.sha256(b"python").hexdigest()[:20]
+    state_path = setup / "automation" / f"rss_{key}.json"
+    storage.write_json(state_path, ["https://example.com/1"])
+    monkeypatch.setattr(research, "google_news", lambda *args: [story("Python release", 1)])
+    result = task14.run_once("Python", research=ResearchOptions("google-news", count=1), log=log())
+    assert result["status"] == "no_new"
 
 
 def test_headline_only_export_keeps_references_without_calling_tts(setup, monkeypatch):

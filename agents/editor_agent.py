@@ -28,6 +28,18 @@ def validate_edition(value, size):
     )
 
 
+def key_points(description):
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", description)
+    points = []
+    for sentence in sentences:
+        point = shorten(sentence.strip(), width=235, placeholder="…")
+        if len(point.split()) >= 7 and point not in points:
+            points.append(point)
+        if len(points) == 3:
+            break
+    return points
+
+
 def as_headline_digest(edition):
     english = edition.get("research", {}).get("language") == "en"
     label = "Headline roundup" if english else "Điểm tiêu đề"
@@ -61,7 +73,8 @@ class EditorAgent:
             f'Biên tập bằng {language_name}. Chỉ dựa vào tiêu đề và nội dung nguồn được cung cấp. '
             'Ghi rõ nếu nguồn chỉ có tiêu đề, không tuyên bố đã đọc toàn bài. '
             'Không thêm thông tin, con số hay nguồn. Giữ đúng thứ tự id. '
-            'Mỗi summary từ 40 đến 70 từ, slide tối đa 35 từ. narration là lời đọc cho tin. '
+            'Mỗi summary từ 40 đến 70 từ và tập trung vào ý chính. slide tối đa 35 từ. '
+            'narration là lời đọc có diễn biến và ý chính từ nguồn, không chỉ nhắc lại tiêu đề. '
             'JSON: {"intro":"...","outro":"...","caption":"...","hashtags":["#..."],'
             '"items":[{"id":0,"headline":"...","summary":"...","narration":"...","slide":"..."}]}.',
             {"topic": topic, "feedback": feedback[:500], "articles": [
@@ -98,17 +111,22 @@ class EditorAgent:
                 result.update(outro="Thanks for listening. See you in the next bulletin.", caption=f"{label} about {topic}.")
             for index, item in enumerate(articles):
                 description = item["description"]
-                excerpt = " ".join(description.split()[:47])
-                summary = f"{item['source']} giới thiệu: {excerpt}" if excerpt else "Nguồn chỉ cung cấp tiêu đề."
-                if language == "en":
-                    summary = f"{item['source']} reports: {excerpt}" if excerpt else "Only the headline is available."
-                first_sentence = re.split(r"(?<=[.!?])\s+", description or summary, maxsplit=1)[0]
+                points = key_points(description)
+                note = "Only the headline is available." if language == "en" else "Nguồn chỉ cung cấp tiêu đề."
+                lead = points[0] if points else shorten(description, width=235, placeholder="…") or note
+                spoken = " ".join(points[:2]) or lead
+                attribution = "Source" if language == "en" else "Nguồn"
+                story = "Story" if language == "en" else "Tin số"
                 result["items"].append({
-                    "id": index, "headline": item["title"][:140], "summary": summary,
-                    "narration": f"{'Story' if language == 'en' else 'Tin số'} {index + 1}. {item['title']}. {summary}",
-                    "slide": shorten(first_sentence, width=190, placeholder="…"),
+                    "id": index, "headline": item["title"][:140], "summary": lead,
+                    "narration": f"{story} {index + 1}. {item['title']}. {spoken} {attribution}: {item['source']}.",
+                    "slide": shorten(lead, width=190, placeholder="…"),
                 })
-        items = [{**original, **edited} for original, edited in zip(articles, result["items"])]
+        items = [
+            {**original, **edited, "content": original["description"],
+             "main_points": key_points(original["description"])}
+            for original, edited in zip(articles, result["items"])
+        ]
         return {
             **result, "items": items, "topic": topic, "demo": demo, "editor": editor_mode,
             "source_scope": "fixture mô phỏng" if demo else ("RSS và phần nội dung công khai nếu có" if research else "tiêu đề và mô tả RSS"),

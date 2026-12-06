@@ -2,33 +2,44 @@ import streamlit as st
 
 from agents.research_agent import ResearchAgent
 from core.ai_provider import AIProvider
-from core.research_options import LANGUAGES, MODES, ResearchOptions
+from core.research_options import LANGUAGES, ResearchOptions
 from core.storage import RunLog
 from studio_ui import detail_list, safe
 
-SOURCES = {"legacy": "RSS hiện tại", **MODES, "auto": "Tự chọn nguồn", "grounding": "AI Research · Google Search"}
+SOURCES = {
+    "google-news": "Google Tin tức", "hybrid": "Google và các báo", "rss": "Nguồn từ các báo",
+    "legacy": "Nguồn có sẵn", "auto": "Tự chọn nguồn", "grounding": "Tra cứu với Gemini",
+}
 OUTPUTS = {"text": "Bản tin văn bản", "audio": "Podcast", "video": "Video", "both": "Video và podcast"}
 
 
 def research_controls(key, fallback_topic="", *, auto=False, grounding=False, collect_keyword=True):
-    with st.expander("Nguồn và bộ lọc Research", expanded=key == "digest"):
-        choices = ["legacy", *MODES, *(["auto"] if auto else []), *(["grounding"] if grounding else [])]
-        mode = st.selectbox("Nguồn tìm kiếm", choices, index=choices.index("google-news"),
-                            format_func=SOURCES.get, key=f"{key}_source")
+    keyword = st.text_input("Chủ đề", value=fallback_topic, max_chars=120, key=f"{key}_keyword",
+                            placeholder="Ví dụ: Trí tuệ nhân tạo") if collect_keyword else fallback_topic
+    with st.expander("Tùy chọn tìm tin"):
+        if not collect_keyword:
+            keyword = st.text_input("Chủ đề riêng (không bắt buộc)", max_chars=120, key=f"{key}_keyword",
+                                    placeholder="Để trống để dùng chủ đề trong yêu cầu")
+        choices = ["hybrid", "google-news", "rss", "legacy"]
+        if auto:
+            choices.insert(0, "auto")
+        if grounding:
+            choices.append("grounding")
+        mode = st.selectbox("Tìm tin từ", choices, format_func=SOURCES.get, key=f"{key}_source")
         if mode == "legacy":
-            return fallback_topic, None, mode
-        keyword = st.text_input("Từ khóa", value=fallback_topic, max_chars=120, key=f"{key}_keyword") if collect_keyword else fallback_topic
-        days = st.number_input("Số ngày gần nhất", 1, 365, 7, key=f"{key}_days")
-        count = st.number_input("Số lượng tin", 1, 5, 5, key=f"{key}_count")
+            return keyword.strip(), None, mode
+        days = st.number_input("Tìm trong số ngày gần nhất", 1, 365, 7, key=f"{key}_days")
+        count = st.number_input("Số tin tối đa", 1, 5, 5, key=f"{key}_count")
         lang = st.selectbox("Ngôn ngữ", tuple(LANGUAGES), format_func=LANGUAGES.get, key=f"{key}_language")
-        crawl = mode in {"hybrid", "auto"} and st.checkbox("Đọc bài gốc công khai khi cần", True, key=f"{key}_crawl")
+        require_content = st.checkbox("Chỉ chọn tin có nội dung", True, key=f"{key}_require_content")
+        crawl = mode in {"hybrid", "auto", "rss"} and st.checkbox("Đọc thêm từ bài gốc", True, key=f"{key}_crawl")
         if mode == "grounding":
-            st.caption("Google Search Grounding hiển thị trực tiếp tại đây. Dùng Google News hoặc Hybrid để lưu và xuất media.")
+            st.caption("Kết quả Gemini hiển thị ở trang này. Để lưu hoặc tạo video, chọn Google Tin tức.")
         source = "google-news" if mode == "grounding" else mode
-        live = source in {"google-news", "hybrid"}
-        if live:
-            st.caption("Truy vấn nguồn công khai mỗi lần chạy.")
-        return keyword.strip(), ResearchOptions(source, days, count, lang, crawl, live=live), mode
+        live = source in {"google-news", "hybrid", "auto", "rss"}
+        return keyword.strip(), ResearchOptions(
+            source, days, count, lang, crawl, live=live, require_content=require_content,
+        ), mode
 
 
 def show_grounded_research(keyword, options):
@@ -59,7 +70,7 @@ def show_research(edition):
     if not research:
         return
     quality = research.get("quality", {})
-    with st.expander("Kết quả nghiên cứu và nguồn tham khảo", expanded=True):
+    with st.expander("Chi tiết tìm tin và nguồn tham khảo"):
         detail_list((
             ("Nguồn", SOURCES.get(research["mode"], research["mode"])), ("Khoảng thời gian", f"{research['days']} ngày"),
             ("Số lần gọi LLM", edition.get("ai_calls", "—")),

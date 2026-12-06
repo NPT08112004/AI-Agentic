@@ -6,13 +6,7 @@ import streamlit as st
 from core.rss_service import canonical_url
 from core.storage import OUTPUTS, RunLog, read_json
 
-PAGES = ("Tổng quan", "13 · AI Agents", "14 · Automation", "15 · Agentic AI", "16 · Media Studio")
-MODES = {
-    "demo": ("Mô phỏng", "violet"),
-    "rules": ("RSS và quy tắc", "cyan"),
-    "gemini": ("Gemini đã cấu hình", "cyan"),
-    "ollama": ("Ollama đã cấu hình", "cyan"),
-}
+PAGES = ("Trang chủ", "Đọc tin", "Lên lịch", "Trợ lý", "Video & podcast")
 TOOLS = {
     "search_rss": "Tìm theo nguồn RSS",
     "search_google_news": "Tìm trên Google News RSS",
@@ -59,15 +53,8 @@ def section(title, detail="", extra=""):
 
 def heading(context, title, description):
     st.html(
-        f'<div class="studio-heading"><span class="studio-eyebrow">{safe(context)}</span>'
-        f"<h1>{safe(title)}</h1><p>{safe(description)}</p></div>"
-    )
-
-
-def stat(label, value, detail, tone=""):
-    st.html(
-        f'<div class="studio-stat {tone}"><span>{safe(label)}</span>'
-        f"<strong>{safe(value)}</strong><small>{safe(detail)}</small></div>"
+        '<div class="studio-heading">' + (f'<span class="studio-eyebrow">{safe(context)}</span>' if context else "")
+        + f"<h1>{safe(title)}</h1><p>{safe(description)}</p></div>"
     )
 
 
@@ -81,28 +68,23 @@ def empty(title, detail):
     st.html(f'<div class="studio-empty"><strong>{safe(title)}</strong><p>{safe(detail)}</p></div>')
 
 
-def run_action(key, label, action, icon, on_update=None):
-    if not st.button(label, key=f"start_{key}", type="primary", icon=icon, width="stretch"):
+def run_action(key, label, action, icon, *, progress="Đang xử lý…", disabled=False, button_type="primary"):
+    if not st.button(label, key=f"start_{key}", type=button_type, icon=icon, width="stretch", disabled=disabled):
         return None
-    with st.status("Đang xử lý", expanded=True) as status:
+    with st.status(progress, expanded=False) as status:
         latest = st.empty()
-        def display(line):
-            latest.text(line)
-            if on_update:
-                on_update(log.entries)
-
-        log = RunLog(display=display)
+        log = RunLog(display=latest.text)
         try:
             result = action(log)
         except Exception as error:
-            st.error(f"Không thể hoàn tất: {error}")
-            status.update(label="Lượt chạy có lỗi", state="error")
+            st.text(str(error))
+            status.update(label="Chưa hoàn tất. Mở để xem chi tiết hoặc thử lại.", state="error")
             return None
         st.session_state[key] = result
         st.session_state[f"log_{key}"] = log.entries
         failed = bool(result.get("error") or result.get("status") == "error")
-        status.update(label="Lượt chạy có lỗi" if failed else "Đã hoàn tất lượt chạy",
-                      state="error" if failed else "complete", expanded=failed)
+        status.update(label="Chưa hoàn tất. Mở để xem chi tiết." if failed else "Đã hoàn tất",
+                      state="error" if failed else "complete", expanded=False)
         return result
 
 
@@ -117,48 +99,70 @@ def log_view(entries, label="Nhật ký hành động"):
         ) + "</div>")
 
 
-def latest_saved(task, name, demo, source=None):
+def latest_saved(task, name, demo, source=None, *, require_content=False):
     for folder in sorted(OUTPUTS.glob(f"{task}_*"), reverse=True):
         result = read_json(folder / name, {})
         edition = result.get("edition", result)
         if result and bool(edition.get("demo")) == demo:
-            if source is None or edition.get("research", {}).get("mode") == source:
+            research = edition.get("research", {})
+            if (source is None or research.get("mode") == source) and (
+                not require_content or research.get("require_content")
+            ):
                 return result, folder
     return {}, None
 
 
 def news_cards(items, edited):
     if not items:
-        empty("Chưa có tin trong bản tin", "Chọn chủ đề khác hoặc thử lại khi nguồn RSS có dữ liệu.")
+        empty("Chưa tìm thấy tin đủ nội dung", "Thử từ khóa khác, thêm nguồn báo hoặc mở rộng khoảng thời gian tìm kiếm.")
         return
     cards = []
     for item in items:
         title = item.get("headline" if edited else "title")
-        body = item.get("summary" if edited else "description") or "RSS chưa có mô tả."
+        body = item.get("summary" if edited else "description") or "Nguồn chỉ cung cấp tiêu đề."
         posted = display_time(item.get("published"), "%d/%m · %H:%M") if item.get("published") else ""
         url = canonical_url(item.get("url", ""))
-        link = f'<a href="{safe(url)}" target="_blank" rel="noopener noreferrer">Đọc nguồn ↗</a>' if url and not item.get("demo") else ""
+        link = f'<a href="{safe(url)}" target="_blank" rel="noopener noreferrer">Đọc bài gốc ↗</a>' if url and not item.get("demo") else ""
+        details = ""
+        if edited:
+            content = item.get("content") or item.get("description")
+            points = item.get("main_points", [])
+            if points:
+                lead = f"<p>{safe(body)}</p>" if body not in points else ""
+                body = lead + '<strong class="studio-points-label">Ý chính</strong><ul class="studio-points">' + "".join(
+                    f"<li>{safe(point)}</li>" for point in points
+                ) + "</ul>"
+            else:
+                body = f"<p>{safe(body)}</p>"
+            if content:
+                details = (
+                    '<details class="studio-article-details"><summary>Nội dung bản tin</summary>'
+                    f"<p>{safe(content)}</p></details>"
+                )
+        else:
+            body = f"<p>{safe(body)}</p>"
         cards.append(
             '<article class="studio-news">'
             f'<div class="studio-news-meta"><strong>{safe(item["source"])}</strong><span>{safe(posted)}</span></div>'
-            f"<h3>{safe(title)}</h3><p>{safe(body)}</p>{link}</article>"
+            f"<h3>{safe(title)}</h3>{body}{details}{link}</article>"
         )
     st.html("".join(cards))
 
 
 def show_news(edition):
-    mode = "Tin mô phỏng" if edition.get("demo") else "RSS công khai"
-    st.html(chip(mode, "violet" if edition.get("demo") else "cyan"))
-    edited, sources, scripts = st.tabs(["Bản tin đã biên tập", "Nguồn RSS", "Kịch bản"])
-    with edited:
-        news_cards(edition["items"], edited=True)
-    with sources:
-        news_cards(edition["items"], edited=False)
-    with scripts:
-        for text in edition["podcast_script"]:
-            st.text(text)
-        st.divider()
-        st.text(edition["caption"] + "\n" + " ".join(edition["hashtags"]))
+    if edition.get("demo"):
+        st.html(chip("Tin mô phỏng", "violet"))
+    news_cards(edition["items"], edited=True)
+    if edition["items"]:
+        with st.expander("Xem bài gốc và lời đọc"):
+            sources, scripts = st.tabs(["Thông tin gốc", "Lời đọc"])
+            with sources:
+                news_cards(edition["items"], edited=False)
+            with scripts:
+                for text in edition["podcast_script"]:
+                    st.text(text)
+                st.divider()
+                st.text(edition["caption"] + "\n" + " ".join(edition["hashtags"]))
 
 
 def trace_html(entries, plan=None, warnings=(), running=False):

@@ -12,7 +12,7 @@ AI News Studio là dự án Python dùng để lấy tin từ Google News và RS
 ├── studio_ui.py            # Thành phần giao diện dùng chung
 ├── agents/                # News Agent, Research Agent và Editor Agent
 ├── core/                  # Pipeline, bộ điều phối, kiểm tra chất lượng và lưu trữ
-├── services/              # Tạo âm thanh, dựng video và xuất bản
+├── services/              # Tạo media, quản lý lịch trên giao diện và chia sẻ
 ├── scripts/               # Điểm vào dòng lệnh của các nhiệm vụ 13–16
 ├── data/                  # Danh sách feed RSS và dữ liệu mô phỏng
 ├── assets/                # CSS của giao diện
@@ -72,7 +72,7 @@ flowchart TD
     Media --> Files --> Publish
 ```
 
-Streamlit dùng để thao tác và xem kết quả. Scheduler Nhiệm vụ 14 chạy trong terminal. Nhiệm vụ 15 chạy qua CLI có thể gọi công cụ media trực tiếp theo mục tiêu. Khi dùng Research trên giao diện, người dùng xem nguồn trước khi tạo media. Luồng tạo tệp kết thúc ở gói xuất trên máy. Nút Facebook nằm ở bước chia sẻ.
+Streamlit dùng để thao tác và xem kết quả. Nhiệm vụ 14 có thể bật và dừng lịch trực tiếp trên trang **Lên lịch**. Lịch trên giao diện hoạt động trong khi ứng dụng đang chạy. Lệnh chạy độc lập trong terminal vẫn có ở phần tùy chọn. Nhiệm vụ 15 chạy qua CLI có thể gọi công cụ media trực tiếp theo mục tiêu. Khi dùng Research trên giao diện, người dùng xem nguồn trước khi tạo media. Luồng tạo tệp kết thúc ở gói xuất trên máy. Nút Facebook nằm ở bước chia sẻ.
 
 - [Báo cáo 13 · Hai AI Agent](docs/NHIEM_VU_13.md)
 - [Báo cáo 14 · Automation](docs/NHIEM_VU_14.md)

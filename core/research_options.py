@@ -14,6 +14,7 @@ class ResearchOptions:
     language: str = "vi"
     crawl: bool = True
     live: bool = False
+    require_content: bool = False
 
     def __post_init__(self):
         if self.mode not in (*MODES, "auto") or self.language not in LANGUAGES:
@@ -28,16 +29,19 @@ def add_research_args(parser, *, auto=False):
     parser.add_argument("--count", type=int)
     parser.add_argument("--language", choices=tuple(LANGUAGES))
     parser.add_argument("--no-crawl", action="store_true")
+    parser.add_argument("--require-content", action="store_true",
+                        help="Chỉ chọn tin có nội dung ngoài tiêu đề.")
 
 
 def research_options(args):
-    if not (any(getattr(args, name) is not None for name in ("source", "days", "count", "language")) or args.no_crawl):
+    if not (any(getattr(args, name) is not None for name in ("source", "days", "count", "language"))
+            or args.no_crawl or args.require_content):
         return None
     return ResearchOptions(
         mode=args.source or "rss", days=args.days if args.days is not None else 7,
         count=args.count if args.count is not None else 5,
         language=args.language or "vi", crawl=not args.no_crawl,
-        live=args.source in {"google-news", "hybrid"},
+        live=args.source in {"google-news", "hybrid"}, require_content=args.require_content,
     )
 
 

@@ -42,6 +42,13 @@ def normalize(value):
     return " ".join(re.findall(r"[a-z0-9]+", value.encode("ascii", "ignore").decode()))
 
 
+def has_article_content(item):
+    description = normalize(item.get("description") or "")
+    title = normalize(item.get("title") or "")
+    source = normalize(item.get("source") or "")
+    return len(description.split()) >= 7 and description not in {title, f"{title} {source}"}
+
+
 def match(text, term):
     return f" {normalize(term)} " in f" {normalize(text)} "
 

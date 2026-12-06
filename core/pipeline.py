@@ -22,7 +22,8 @@ def run_agents(topic, log, ai, seen=(), *, research=None):
         articles, mode = agent.run(topic, seen)
         edition = editor.edit(topic, articles, language=research.language)
         edition["research"] = {"mode": mode, "days": research.days, "language": research.language,
-                               "queries": agent.queries, "expected": research.count}
+                               "queries": agent.queries, "expected": research.count,
+                               "require_content": research.require_content}
         edition["research"]["quality"] = evaluate(edition, research.count)
     else:
         articles = NewsAgent(ai, log).select(topic, seen)

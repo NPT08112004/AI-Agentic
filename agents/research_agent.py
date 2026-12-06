@@ -13,7 +13,9 @@ import requests
 from agents.news_agent import NewsAgent
 from core.article_reader import crawl_article
 from core.research_options import ResearchOptions, published_datetime
-from core.rss_service import KEYWORDS, canonical_url, deduplicate, match, normalize, plain, topic_for
+from core.rss_service import (
+    KEYWORDS, canonical_url, deduplicate, has_article_content, match, normalize, plain, topic_for,
+)
 from core.storage import DATA, read_json, write_json
 
 GOOGLE_NEWS_URL = "https://news.google.com/rss/search"
@@ -117,6 +119,7 @@ class ResearchAgent:
         self.ai, self.log = ai, log
         self.options = options or ResearchOptions()
         self.queries = []
+        self._article_pages = {}
 
     def grounded_lookup(self, keyword):
         self.log("Research Agent", "Yêu cầu Gemini tra cứu Google Search.")
@@ -165,12 +168,15 @@ class ResearchAgent:
             score = min(100, 60 + 8 * hits + 10 * bool(alias) + 10 * match(content, keyword))
             scored.append({**item, "relevance": score, "ranking": "từ khóa và thứ hạng nguồn"})
         scored.sort(key=lambda item: (
+            self.options.require_content and has_article_content(item),
             item["relevance"] + (12 if item["description"] else 0),
             published_datetime(item["published"]) or datetime.min.replace(tzinfo=timezone.utc)
         ), reverse=True)
         shortlist = deduplicate(scored)[:self.options.count + 3]
         if crawl and self.ai.mode != "demo":
             shortlist = self.enrich(shortlist, cutoff)
+        if self.options.require_content:
+            shortlist = [item for item in shortlist if has_article_content(item)]
         result = []
         for item in deduplicate(shortlist)[:self.options.count]:
             source_url = item["url"]
@@ -198,24 +204,28 @@ class ResearchAgent:
 
     def enrich(self, articles, cutoff):
         # Only publisher HTTPS links found from independent RSS feeds go to the reader.
-        candidates = [item for item in articles if item.get("channel") != "google-news"
-                      and (not item["published"] or len(item["description"]) < 120)][:self.options.count]
-        if not candidates:
-            return articles
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            pages = dict(zip((item["url"] for item in candidates), pool.map(crawl_article, (i["url"] for i in candidates))))
+        candidates = [
+            item["url"] for item in articles
+            if item.get("channel") != "google-news" and item["url"] not in self._article_pages
+            and (self.options.require_content or not item["published"] or len(item["description"]) < 120)
+        ][:self.options.count]
+        if candidates:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                self._article_pages.update(zip(candidates, pool.map(crawl_article, candidates)))
+            usable = sum(bool(self._article_pages[url]) for url in candidates)
+            self.log("Crawler", f"Đọc được nội dung công khai từ {usable}/{len(candidates)} bài.")
         retained = []
         for item in articles:
-            page = pages.get(item["url"], {})
+            page = self._article_pages.get(item["url"], {})
             if page:
                 date = published_datetime(page.get("published"))
                 if date and not cutoff <= date <= datetime.now().astimezone() + timedelta(days=1):
                     continue
-                item = {**item, "description": page["description"], "content_type": page["content_type"]}
+                if not has_article_content(item) or len(page["description"]) > len(item["description"]):
+                    item = {**item, "description": page["description"], "content_type": page["content_type"]}
                 if date:
                     item.update(published=date.isoformat(), date_source="publisher")
             retained.append(item)
-        self.log("Crawler", f"Đọc được nội dung công khai từ {sum(bool(page) for page in pages.values())}/{len(pages)} bài.")
         return retained
 
     def run(self, keyword, seen=()):
@@ -224,12 +234,10 @@ class ResearchAgent:
             mode = "rss" if normalize(keyword) == normalize(topic_for(keyword)) else "hybrid"
         self.log("Research Agent", f"Nguồn {mode} · {self.options.days} ngày · {self.options.language}.")
         rows = self.collect(keyword, mode)
-        result = self.select(keyword, rows, seen, crawl=mode == "hybrid" and self.options.crawl)
+        crawl = self.options.crawl and (mode == "hybrid" or (mode == "rss" and self.options.require_content))
+        result = self.select(keyword, rows, seen, crawl=crawl)
         if len(result) < self.options.count or any(item["research_status"] == "limited" for item in result):
             self.log("Research Agent", "Nghiên cứu bổ sung một lần vì thiếu tin hoặc thiếu nội dung.")
-            # Keep already-enriched evidence so the supplementary pass never re-crawls it.
-            selected_by_url = {item["url"]: item for item in result}
-            supplemental = self.collect(keyword, mode, supplemental=True)
-            rows = [selected_by_url.get(item["url"], item) for item in rows] + supplemental
-            result = self.select(keyword, rows, seen)
+            rows += self.collect(keyword, mode, supplemental=True)
+            result = self.select(keyword, rows, seen, crawl=crawl)
         return result, mode

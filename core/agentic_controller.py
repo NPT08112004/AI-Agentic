@@ -136,7 +136,8 @@ def run_controller(goal, log, voice=None, *, research=None, keyword=None, output
         state["edition"] = editor.edit(topic, state["selected"], feedback, language=research.language if research else "vi")
         if research:
             state["edition"]["research"] = {"mode": state["source_mode"], "days": research.days,
-                                             "language": research.language, "queries": list(agent.queries)}
+                                             "language": research.language, "queries": list(agent.queries),
+                                             "require_content": research.require_content}
         return f"{len(state['edition']['items'])} bài đã biên tập"
 
     def evaluate_quality():
