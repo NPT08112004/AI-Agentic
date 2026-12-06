@@ -27,6 +27,7 @@ RSS = b"""<rss version="2.0"><channel><title>Google News</title><item>
 def setup(monkeypatch, tmp_path):
     monkeypatch.setenv("DEMO_MODE", "false")
     monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("OLLAMA_FALLBACK", "false")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("GEMINI_FREE_PROJECT_CONFIRMED", "false")
     monkeypatch.setattr(research, "DATA", tmp_path)
@@ -37,6 +38,18 @@ def setup(monkeypatch, tmp_path):
 
 def log():
     return RunLog(display=lambda _: None)
+
+
+def test_google_news_candidates_must_match_research_keyword():
+    agent = research.ResearchAgent(None, log(), ResearchOptions("google-news"))
+    rows = [
+        {"title": title, "description": "", "url": f"https://example.org/{index}",
+         "published": None, "source": "RSS", "channel": "google-news"}
+        for index, title in enumerate(["Cảnh báo thanh toán online", "Học sinh dùng điện thoại",
+                                       "Hội Toán học Việt Nam công bố giải thưởng"])
+    ]
+    for keyword in ("toán", "toán học", "toan hoc"):
+        assert [row["title"] for row in agent.select(keyword, rows)] == [rows[2]["title"]]
 
 
 def story(name, number=1, **changes):
@@ -105,6 +118,8 @@ def test_grounding_requires_free_confirmation_and_shares_budget(setup, monkeypat
     assert agent.grounded_lookup("Python") is None
     assert not calls and ai.calls == 0
     monkeypatch.setenv("GEMINI_FREE_PROJECT_CONFIRMED", "true")
+    ai = ai_provider.AIProvider(log())
+    agent = research.ResearchAgent(ai, log())
     assert agent.grounded_lookup("Python")["sources"]
     assert calls[0]["config"].tools[0].google_search is not None
     assert agent.grounded_lookup("Python") is None

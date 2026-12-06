@@ -145,13 +145,14 @@ def media_page():
         with action_col:
             created = None
             if options and topic:
-                run_action("task16_preview", "Nghiên cứu và xem nguồn", lambda log: build_edition(topic, log, research=options),
-                           ":material/search:")
+                if run_action("task16_preview", "Nghiên cứu và xem nguồn",
+                              lambda log: build_edition(topic, log, research=options), ":material/search:") is not None:
+                    st.session_state.task16_preview_request = (topic, options)
             elif not options:
                 created = run_action("task16", "Tạo bản tin đa phương tiện",
                                      lambda log: task16.run(topic, voice, log), ":material/auto_awesome:")
     draft = st.session_state.get("task16_preview")
-    if options and draft and draft.get("research", {}).get("mode") == options.mode and not (
+    if options and draft and st.session_state.get("task16_preview_request") == (topic, options) and not (
         options.live and draft.get("demo")
     ):
         with st.container(border=True, key="panel_research_preview"):
@@ -159,8 +160,14 @@ def media_page():
             show_research(draft)
             show_news(draft)
             if draft["items"]:
+                if output != "text":
+                    st.info("Đã thu thập tin. Chọn nút xuất bên dưới để tạo tệp media, rồi xem kết quả trong Thư viện bản tin.")
                 export_voice = ENGLISH_VOICE if draft["research"]["language"] == "en" else voice if voice in VOICES else VOICES[0]
                 created = reviewed_export("task16", draft, export_voice, output, "Xuất bản tin đã duyệt")
+            else:
+                st.warning("Không có tin khớp từ khóa và bộ lọc hiện tại.")
+    elif options and draft:
+        st.info("Từ khóa hoặc bộ lọc đã đổi. Bấm Nghiên cứu và xem nguồn để tạo bản xem trước mới.")
     runs = {}
     for folder in sorted(OUTPUTS.glob("task16_*"), reverse=True):
         edition = read_json(folder / "news.json", {})
@@ -229,7 +236,12 @@ def media_page():
             elif receipt:
                 st.warning(f"Lượt gửi cần đối chiếu · {receipt['status']}")
             else:
-                if video.is_file():
+                fact_status = edition.get("fact_validation", {}).get("status")
+                if fact_status == "BLOCKED":
+                    st.warning("Bản nháp cần sửa dữ kiện trước khi xuất.")
+                elif fact_status == "WARNING":
+                    st.warning("Bản nháp có dữ kiện cần duyệt trước khi chia sẻ.")
+                elif video.is_file():
                     st.html(chip(READY, "green"))
                 elif podcast.is_file():
                     st.html(chip("Podcast đã xuất", "green"))
@@ -240,7 +252,33 @@ def media_page():
             current = st.session_state.get("task16", {})
             if current.get("folder") == selected and current.get("error"):
                 st.error(current["error"])
-            if not video.is_file() and not podcast.is_file() and can_export_headline_digest(edition):
+            requested = edition.get("media_output", "text")
+            if edition.get("fact_validation", {}).get("status") == "BLOCKED":
+                repaired = run_action("task16_fact_revision", "Yêu cầu AI rà lại dữ kiện",
+                                      lambda log: task16.retry_export(folder, None, log, resume_edit=True),
+                                      ":material/fact_check:")
+                if repaired:
+                    st.session_state.task16 = repaired
+                    st.rerun()
+            missing_media = ((requested in {"audio", "both"} and not podcast.is_file())
+                             or (requested in {"video", "both"} and not video.is_file()))
+            if missing_media and (edition.get("ai_status") == "edited" or edition.get("media_kind") == "headline_digest"):
+                manifest = read_json(folder / "audio_segments" / "manifest.json", {})
+                segments = manifest.get("segments", [])
+                valid_audio = bool(segments) and all(row["status"] in {"completed", "reused"} for row in segments)
+                if segments:
+                    st.caption(f"{sum(row['status'] in {'completed', 'reused'} for row in segments)}/{len(segments)} đoạn audio đã lưu · "
+                               f"{sum(row['status'] == 'reused' for row in segments)} đã dùng lại")
+                    for row in segments:
+                        if row["status"] in {"failed", "running"}:
+                            st.text(f"{row['segment_id']} · {row['status']} · {row.get('error') or ''}")
+                label = "Thử lại video" if valid_audio and requested in {"video", "both"} else "Tiếp tục tạo audio"
+                retry = run_action("task16_retry_stage", label,
+                                   lambda log: task16.retry_export(folder, None, log), ":material/refresh:")
+                if retry:
+                    st.session_state.task16 = retry
+                    st.rerun()
+            elif not video.is_file() and not podcast.is_file() and can_export_headline_digest(edition):
                 saved_output = edition.get("media_output", "both")
                 if saved_output != "text":
                     retry = reviewed_export("task16_retry", edition, None, saved_output, "Xuất lại")

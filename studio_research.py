@@ -55,13 +55,30 @@ def show_grounded_research(keyword, options):
 
 
 def show_research(edition):
+    validation = edition.get("fact_validation")
+    if validation:
+        with st.expander(f"Kiểm tra dữ kiện · {validation['status']}"):
+            counts = validation.get("counts", {})
+            if counts:
+                st.caption(f"{sum(counts.values())} lượt đối chiếu · {counts['supported']} có bằng chứng · "
+                           f"{counts['contradicted']} mâu thuẫn · "
+                           f"{counts['needs_review'] + counts['insufficient_evidence']} cần xem lại")
+                rows = [row for row in validation["claims"] if row["validation_status"] != "supported"]
+                if rows:
+                    st.dataframe(rows, hide_index=True)
     research = edition.get("research")
     if not research:
         return
     quality = research.get("quality", {})
     with st.expander("Kết quả nghiên cứu và nguồn tham khảo", expanded=True):
+        if any(item.get("event_id") for item in edition.get("items", [])):
+            st.caption(f"{len(edition['items'])} sự kiện được chọn")
+        events = research.get("events", {})
+        if events:
+            st.caption(f"{events['candidates']} ứng viên · {events['groups']} nhóm · {events['merged']} bài đã gộp")
         detail_list((
-            ("Nguồn", SOURCES.get(research["mode"], research["mode"])), ("Khoảng thời gian", f"{research['days']} ngày"),
+            ("Nguồn", "Tin tổng hợp" if research["mode"] == "general" else SOURCES.get(research["mode"], research["mode"])),
+            ("Khoảng thời gian", f"{research['max_age_hours']} giờ" if "max_age_hours" in research else f"{research['days']} ngày"),
             ("Số lần gọi LLM", edition.get("ai_calls", "—")),
             ("Điểm kiểm tra", f"{quality['score']}/100" if quality else "—"),
         ))
@@ -76,13 +93,16 @@ def show_research(edition):
                   "publisher_excerpt": "Nội dung công khai từ bài gốc"}
         for item in edition["items"]:
             st.markdown(f"**{item['title']}**")
+            if item.get("event_group_size", 1) > 1:
+                st.caption(f"{item['event_group_size']} bài cùng sự kiện · Nguồn chính: {item['source']}")
             date = item.get("published_at") or "Chưa xác minh ngày"
             date_source = {"rss": "ngày theo RSS", "publisher": "ngày theo nhà xuất bản"}.get(item.get("date_source"))
             content_type = {"full_article": "Nội dung đầy đủ do nguồn công bố", "partial_article": "Một phần bài gốc",
                             "rss_snippet": "Dữ liệu RSS"}.get(item.get("content_type"), "")
             st.caption(" · ".join(part for part in (
                 status.get(item["verification_status"], item["verification_status"]),
-                content_type, date, date_source,
+                content_type, date, date_source, item.get("author"),
+                "Nội dung từ cache" if item.get("research_cached") else None,
             ) if part))
             for fact in item.get("key_facts", []):
                 st.text(fact["text"])

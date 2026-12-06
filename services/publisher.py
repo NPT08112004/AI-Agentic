@@ -4,7 +4,8 @@ import re
 import requests
 
 from core.quality_checker import can_export_headline_digest, has_media_evidence
-from core.storage import read_json, timestamp, write_json
+from core.fact_validator import validate_facts
+from core.storage import read_json, timestamp, update_stage, write_json
 from services.audio_service import make_audio
 from services.video_service import make_video
 
@@ -12,28 +13,45 @@ READY = "Sẵn sàng đăng — chưa xuất bản"
 INCOMPLETE = "Chưa có đủ media — chưa xuất bản"
 
 
-def export_bundle(edition, folder, log, voice=None, *, output="both"):
+def export_bundle(edition, folder, log, voice=None, *, output="both", resume=False):
     if output not in {"audio", "video", "both", "text"}:
         raise ValueError("Định dạng xuất không hợp lệ.")
+    stage = "fact_validation"
+    update_stage(folder, stage)
+    edition["fact_validation"] = validate_facts(edition)
     write_json(folder / "news.json", edition)
+    write_json(folder / "fact_validation.json", edition["fact_validation"])
     references = [
         (source["name"], item["title"], source["url"])
         for item in edition["items"]
         for source in [{"name": item["source"], "url": item["url"]}, *item.get("related_sources", [])]
     ]
-    (folder / "script.txt").write_text("\n\n".join(edition["podcast_script"]), encoding="utf-8")
-    (folder / "caption.txt").write_text(
-        edition["caption"] + "\n\n" + " ".join(edition["hashtags"]) + "\n\n"
-        + "\n".join(f"{name}: {url}" for name, _, url in references) + "\n",
-        encoding="utf-8",
-    )
     (folder / "sources.txt").write_text(
         "\n".join(f"{name} | {title} | {url}" for name, title, url in references),
         encoding="utf-8",
     )
     try:
+        if edition.get("category") == "general" and edition.get("ai_status") != "edited":
+            raise RuntimeError(edition.get("ai_error") or "Không có tin mới đủ dữ liệu để biên tập.")
+        update_stage(folder, stage, edition["fact_validation"]["status"].lower())
+        stage = "post"
+        update_stage(folder, stage)
+        (folder / "script.txt").write_text("\n\n".join(edition["podcast_script"]), encoding="utf-8")
+        if edition.get("include_post", True):
+            caption = (edition["caption"] + "\n\n" + " ".join(edition["hashtags"]) + "\n\n"
+                       + "\n".join(f"{name}: {url}" for name, _, url in references) + "\n")
+            path = folder / "caption.txt"
+            if not resume or not path.is_file():
+                path.write_text(caption, encoding="utf-8")
+        fact_status = edition["fact_validation"]["status"]
+        log("Kiểm tra dữ kiện", fact_status)
+        if fact_status == "BLOCKED":
+            stage = "fact_validation"
+            raise RuntimeError("Bản nháp được giữ lại. Cần xử lý dữ kiện nghiêm trọng trước khi xuất.")
+        update_stage(folder, stage, "completed")
         if output == "text":
             log("Media", "Đã xuất bản tin và nguồn tham khảo.")
+            update_stage(folder, "export", "completed")
             return
         if edition.get("research") and not has_media_evidence(edition):
             if edition.get("media_kind") == "headline_digest" and can_export_headline_digest(edition):
@@ -43,14 +61,23 @@ def export_bundle(edition, folder, log, voice=None, *, output="both"):
             else:
                 raise RuntimeError("Thiếu tiêu đề hoặc đường dẫn nguồn hợp lệ để tạo media.")
         log("Media", "Tạo podcast bằng Edge TTS và FFmpeg.")
+        had_podcast = (folder / "podcast.mp3").is_file()
+        stage = "audio"
+        update_stage(folder, stage)
         podcast, tracks = make_audio(edition, folder, voice)
         log("Media", f"Đã tạo {podcast.name}.")
+        update_stage(folder, stage, "completed")
         if output in {"video", "both"}:
+            stage = "video"
+            update_stage(folder, stage)
             video = make_video(edition, folder, tracks)
             log("Media", f"Đã tạo {video.name}. {READY}.")
-            if output == "video":
+            if output == "video" and not had_podcast:
                 podcast.unlink()
+            update_stage(folder, stage, "completed")
+        update_stage(folder, "export", "completed")
     except (RuntimeError, OSError) as error:
+        update_stage(folder, stage, "failed", error)
         log("Media", f"{INCOMPLETE}. {error}")
         raise
     finally:
@@ -67,6 +94,14 @@ def facebook_config():
 def publish_facebook(folder, confirmed, log):
     if not confirmed:
         raise ValueError("Cần xác nhận xuất bản rõ ràng.")
+    edition = read_json(folder / "news.json", {})
+    post_file = folder / "caption.txt"
+    post = post_file.read_text(encoding="utf-8") if post_file.is_file() else ""
+    if edition and validate_facts({**edition, "caption": post.partition("\n\n#")[0] or edition.get("caption", "")})["status"] == "BLOCKED":
+        raise ValueError("Cần xử lý dữ kiện nghiêm trọng trước khi đăng Facebook.")
+    stages = read_json(folder / "stage_status.json", {}).get("stages", {})
+    if stages.get("video", {}).get("status") in {"failed", "running"}:
+        raise ValueError("Cần hoàn tất video của bản tin hiện tại trước khi đăng Facebook.")
     page, page_token, version, app, user_token = facebook_config()
     if not (re.fullmatch(r"\d+", page) and re.fullmatch(r"\d+", app)
             and re.fullmatch(r"v\d+\.\d+", version) and page_token and user_token):
@@ -74,7 +109,9 @@ def publish_facebook(folder, confirmed, log):
     video = folder / "video.mp4"
     if not video.is_file():
         raise ValueError("Lượt chạy này chưa có video.")
-    caption = (folder / "caption.txt").read_text(encoding="utf-8")
+    if not post_file.is_file():
+        raise ValueError("Lượt chạy này chưa có bài đăng.")
+    caption = post
     receipt = folder / "publish_result.json"
     outcomes = []
 

@@ -86,7 +86,7 @@ def make_video(edition, folder, tracks):
     parts = []
     elapsed, rendered = 0.0, 0
     for number, (slide, track) in enumerate(zip([slides[0], *slides, slides[-1]], tracks)):
-        info = ffmpeg("-i", track.name, "-f", "null", "-", cwd=folder, loglevel="info")
+        info = ffmpeg("-i", track.relative_to(folder).as_posix(), "-f", "null", "-", cwd=folder, loglevel="info")
         duration = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", info)
         if not duration:
             raise RuntimeError(f"Không xác định được thời lượng {track.name}.")

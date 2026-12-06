@@ -1,4 +1,9 @@
-from core.rss_service import FEEDS, KEYWORDS, deduplicate, demo_news, match, normalize, read_feeds, topic_for
+from random import shuffle as shuffle_rows
+from urllib.parse import urlsplit
+
+from core.research_options import published_datetime
+from core.event_deduplicator import group_events, seen_event
+from core.rss_service import FEEDS, KEYWORDS, article_identity, deduplicate, demo_news, match, normalize, read_feeds, topic_for
 
 
 def valid_ranking(result, size):
@@ -28,12 +33,53 @@ class NewsAgent:
         self.log("News Agent", f"Tìm được {len(articles)} bài.")
         return articles
 
-    def filter(self, topic, articles, seen=(), limit=5):
+    def general_candidates(self, google, seen, cutoff, now, limit, *, shuffle=False):
+        feeds = {}
+        for topic, sources in FEEDS.items():
+            for name, url in sources:
+                if name != "Hacker News":
+                    feeds.setdefault((name, url), topic)
+        categories = {url: topic for (_, url), topic in feeds.items()}
+        publisher = read_feeds(feeds, self.log)
+        self.publisher_count = len(publisher)
+        by_title = {normalize(item["title"]): item for item in reversed(publisher)}
+        candidates = []
+        for item in google + publisher:
+            if item.get("channel") == "google-news":
+                direct = by_title.get(normalize(item["title"]))
+                if direct:
+                    item = {**item, **direct}
+                elif item.get("original_url"):
+                    item = {**item, "url": item["original_url"]}
+            if article_identity(item) & seen:
+                continue
+            date = published_datetime(item["published"])
+            if date and cutoff <= date <= now and item["url"].startswith("https://"):
+                category = categories.get(item.get("feed_url"))
+                candidates.append({**item, "category": category if category not in (None, "fallback")
+                                   else topic_for(item["title"])})
+        candidates = deduplicate(candidates)
+        if shuffle:
+            shuffle_rows(candidates)
+        candidates.sort(key=lambda item: (
+            item.get("content_type") == "full_article", len(item["description"]) >= 120,
+            urlsplit(item["url"]).hostname != "news.google.com",
+        ), reverse=True)
+        groups = {}
+        for item in candidates:
+            groups.setdefault(item["category"], []).append(item)
+        ordered = [group[index] for index in range(limit) for group in groups.values() if index < len(group)][:limit]
+        self.log("News Agent", f"{len(ordered)} ứng viên mới hợp lệ · {len(groups)} nhóm chủ đề.")
+        return ordered
+
+    def filter(self, topic, articles, seen=(), limit=5, *, event_history=()):
         candidates = sorted(
             (item for item in deduplicate(articles)
-             if item["url"] not in seen and f"title:{normalize(item['title'])}" not in seen),
+             if item["url"] not in seen and f"title:{normalize(item['title'])}" not in seen
+             and not seen_event(item, event_history)),
             key=lambda item: item["published"] or "", reverse=True,
         )
+        candidates = group_events(candidates)
         keywords = (*KEYWORDS[topic_for(topic)], topic)
         hits = [
             sum(match(f"{item['title']} {item['description']}", word) for word in set(keywords))
@@ -68,11 +114,11 @@ class NewsAgent:
             self.log("Tin đã chọn", f"{item['title']} | {item['source']}")
         return selected
 
-    def select(self, topic, seen=()):
+    def select(self, topic, seen=(), *, event_history=()):
         primary = self.collect(topic)
-        selected = self.filter(topic, primary, seen)
+        selected = self.filter(topic, primary, seen, event_history=event_history)
         if len(selected) < 5:
             backup = self.collect(topic, backup=True)
             if backup:
-                selected = self.filter(topic, primary + backup, seen)
+                selected = self.filter(topic, primary + backup, seen, event_history=event_history)
         return selected

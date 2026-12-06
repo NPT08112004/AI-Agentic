@@ -100,7 +100,7 @@ def run_action(key, label, action, icon, on_update=None):
             return None
         st.session_state[key] = result
         st.session_state[f"log_{key}"] = log.entries
-        failed = bool(result.get("error") or result.get("status") == "error")
+        failed = bool(result.get("error") or result.get("status") in {"error", "ai_blocked", "media_failed"})
         status.update(label="Lượt chạy có lỗi" if failed else "Đã hoàn tất lượt chạy",
                       state="error" if failed else "complete", expanded=failed)
         return result

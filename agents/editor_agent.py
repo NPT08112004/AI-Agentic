@@ -11,6 +11,8 @@ def validate_edition(value, size):
         return False
     if not all(has_text(value.get(key)) for key in ("intro", "outro", "caption")):
         return False
+    if "title" in value and not has_text(value["title"], 140):
+        return False
     tags = value.get("hashtags")
     if not isinstance(tags, list) or not 1 <= len(tags) <= 8 or not all(
         isinstance(tag, str) and re.fullmatch(r"#[\w]{1,40}", tag) for tag in tags
@@ -61,11 +63,14 @@ class EditorAgent:
             f'Biên tập bằng {language_name}. Chỉ dựa vào tiêu đề và nội dung nguồn được cung cấp. '
             'Ghi rõ nếu nguồn chỉ có tiêu đề, không tuyên bố đã đọc toàn bài. '
             'Không thêm thông tin, con số hay nguồn. Giữ đúng thứ tự id. '
-            'Mỗi summary từ 40 đến 70 từ, slide tối đa 35 từ. narration là lời đọc cho tin. '
-            'JSON: {"intro":"...","outro":"...","caption":"...","hashtags":["#..."],'
+            'Mỗi summary khoảng 45 đến 55 từ, slide tối đa 35 từ. narration là lời đọc cho tin. '
+            'Mỗi hashtag bắt đầu bằng #, theo sau là chữ, số hoặc dấu gạch dưới. '
+            'Dùng dạng #TinTuc hoặc #CongNghe, không dùng dấu gạch ngang hay khoảng trắng. '
+            'JSON: {"title":"...","intro":"...","outro":"...","caption":"...","hashtags":["#..."],'
             '"items":[{"id":0,"headline":"...","summary":"...","narration":"...","slide":"..."}]}.',
             {"topic": topic, "feedback": feedback[:500], "articles": [
-                {"id": index, "title": item["title"], "description": item["description"]}
+                {"id": index, "title": item["title"], "description": item["description"],
+                 "source": item["source"], "url": item["url"]}
                 for index, item in enumerate(articles)
             ]},
             lambda result: validate_edition(result, len(articles)),
@@ -108,9 +113,13 @@ class EditorAgent:
                     "narration": f"{'Story' if language == 'en' else 'Tin số'} {index + 1}. {item['title']}. {summary}",
                     "slide": shorten(first_sentence, width=190, placeholder="…"),
                 })
-        items = [{**original, **edited} for original, edited in zip(articles, result["items"])]
+        editable = ("id", "headline", "summary", "narration", "slide")
+        items = [{**original, **{name: edited[name] for name in editable}}
+                 for original, edited in zip(articles, result["items"])]
         return {
-            **result, "items": items, "topic": topic, "demo": demo, "editor": editor_mode,
+            "title": result.get("title", topic), "intro": result["intro"], "outro": result["outro"],
+            "caption": result["caption"], "hashtags": result["hashtags"],
+            "items": items, "topic": topic, "demo": demo, "editor": editor_mode,
             "source_scope": "fixture mô phỏng" if demo else ("RSS và phần nội dung công khai nếu có" if research else "tiêu đề và mô tả RSS"),
             "podcast_script": [result["intro"], *(item["narration"] for item in items), result["outro"]],
             "video_script": [

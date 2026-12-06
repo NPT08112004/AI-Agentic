@@ -6,7 +6,7 @@ import streamlit as st
 from core.ai_provider import AIProvider
 from core.rss_service import FEEDS, TOPICS
 from core.storage import OUTPUTS, ROOT, RunLog, read_json
-from scripts import task13, task14
+from scripts import task13, task14, task16
 from studio_pages import agentic_page, media_page
 from studio_research import research_controls, show_grounded_research, show_research
 from studio_ui import (
@@ -34,6 +34,63 @@ def overview(provider):
         '<div><span>03</span> Kiểm tra</div><div><span>04</span> Xuất media</div>'
         '</div></section>'
     )
+    with st.container(border=True):
+        left, middle, right = st.columns(3)
+        post = middle.checkbox("Tạo bài đăng", value=True, key="general_post")
+        podcast = left.checkbox("Tạo podcast", value=True, key="general_audio")
+        video = right.checkbox("Tạo video", value=True, key="general_video")
+        shuffle = st.checkbox("Xáo thứ tự ứng viên hợp lệ", key="general_shuffle")
+        output = {(True, True): "both", (True, False): "audio", (False, True): "video", (False, False): "text"}[podcast, video]
+        run_action("general_run", "Tạo 5 bản tin tự động",
+                   lambda log: task16.run(log=log, output=output, shuffle=shuffle, include_post=post),
+                   ":material/play_arrow:")
+        result = st.session_state.get("general_run")
+        if result:
+            folder = OUTPUTS / result["folder"]
+            st.caption(result["folder"])
+            if result.get("error"):
+                st.warning(result["error"])
+                if result["edition"]["ai_status"] == "edited":
+                    retried = run_action("general_retry", "Thử lại bước xuất", lambda log: task16.retry_export(folder, None, log),
+                                         ":material/refresh:")
+                    if retried:
+                        st.session_state.general_run = retried
+                        st.rerun()
+                elif result["edition"]["items"] and provider.mode in {"gemini", "ollama"}:
+                    resumed = run_action("general_resume", "Thử lại bước biên tập",
+                                         lambda log: task16.retry_export(folder, None, log, resume_edit=True),
+                                         ":material/refresh:")
+                    if resumed:
+                        st.session_state.general_run = resumed
+                        st.rerun()
+            if result["edition"]["items"]:
+                show_research(result["edition"])
+            if (folder / "caption.txt").is_file():
+                st.text_area("Bài đăng", (folder / "caption.txt").read_text(encoding="utf-8"), height=150)
+            if output in {"audio", "both"} and (folder / "podcast.mp3").is_file():
+                st.audio(str(folder / "podcast.mp3"))
+            if output in {"video", "both"} and (folder / "video.mp4").is_file():
+                st.video(str(folder / "video.mp4"))
+            log_view(st.session_state.get("log_general_run", []))
+        with st.expander("Trạng thái công cụ"):
+            from services.audio_service import ffmpeg
+            from services.publisher import facebook_config
+
+            if st.button("Kiểm tra FFmpeg", key="general_check_ffmpeg"):
+                try:
+                    ffmpeg("-version", cwd=ROOT)
+                    st.session_state.general_ffmpeg = "Đã chạy lệnh kiểm tra"
+                except RuntimeError as error:
+                    st.session_state.general_ffmpeg = str(error)
+            st.write({
+                "Google News RSS": "Không cần API Key · kết nối ghi theo lượt chạy",
+                "Research Crawler": "Không cần API Key · xem nhật ký nguồn",
+                "Ollama": provider.ollama_status,
+                "Gemini": provider.gemini_status,
+                "Edge TTS": "Không cần API Key · kiểm tra khi tạo podcast",
+                "FFmpeg": st.session_state.get("general_ffmpeg", "Chưa kiểm tra"),
+                "Facebook Publisher": "Đã cấu hình · yêu cầu xác nhận" if all(facebook_config()) else "Thiếu cấu hình",
+            })
 
     paths = [OUTPUTS / "task13_result.json", *OUTPUTS.glob("task*/news.json")]
     urls = set()
@@ -151,7 +208,8 @@ def automation_page():
     results, settings = st.columns([2.5, 1.15], vertical_alignment="top")
     with settings, st.container(border=True, key="panel_schedule_controls"):
         section("Cấu hình lịch")
-        topic = keyword if options else st.selectbox("Chủ đề", TOPICS)
+        general = st.checkbox("Tự chọn tin mới", value=True)
+        topic = None if general else (keyword if options else st.selectbox("Chủ đề", TOPICS))
         mode = st.radio("Kiểu lịch", ("Mỗi N phút", "Mỗi ngày"), horizontal=True)
         if mode == "Mỗi N phút":
             interval = st.number_input("Số phút", min_value=1, value=1, step=1)
@@ -159,27 +217,31 @@ def automation_page():
         else:
             at = st.time_input("Giờ chạy trên máy", value="08:00")
             timing = f"--at {at:%H:%M}"
-        media = st.checkbox("Tạo thêm podcast và video")
-        if topic:
-            run_action("task14", "Chạy ngay một lần", lambda log: task14.run_once(topic, media, log, research=options),
+        output = st.selectbox("Sản phẩm", ("text", "audio", "video", "both"),
+                              format_func={"text": "Bài đăng", "audio": "Bài đăng và podcast",
+                                           "video": "Bài đăng và video", "both": "Bài đăng, podcast và video"}.get)
+        if topic or general:
+            run_action("task14", "Chạy ngay một lần",
+                       lambda log: task14.run_once(topic, log=log, research=None if general else options, output=output),
                        ":material/play_arrow:")
         else:
             st.info("Nhập từ khóa để bắt đầu.")
         with st.expander("Lệnh chạy định kỳ", expanded=True):
-            media_option = " --media" if media else ""
             source_options = ""
-            if options:
+            if options and not general:
                 source_options = f" --source {options.mode} --count {options.count} --days {options.days} --language {options.language}"
                 if not options.crawl:
                     source_options += " --no-crawl"
             # PowerShell single quotes preserve arbitrary topics literally.
-            quoted = "'" + topic.replace("'", "''") + "'"
-            st.code(f".\\.venv\\Scripts\\python.exe -m scripts.task14 --topic {quoted} {timing}{media_option}{source_options}",
+            topic_option = " --topic '" + (topic or "").replace("'", "''") + "'" if not general else ""
+            st.code(f".\\.venv\\Scripts\\python.exe -m scripts.task14{topic_option} {timing} --output {output}{source_options}",
                     language="powershell")
             st.caption("Mở terminal tại thư mục dự án và chạy lệnh. Lịch dừng khi terminal đóng.")
 
     records = task14.history()
-    labels = {"ok": "Có tin mới", "no_new": "Không có tin mới", "error": "Có lỗi", "busy": "Đang xử lý"}
+    labels = {"ok": "Đã xuất", "no_new": "Không có tin mới", "error": "Có lỗi", "busy": "Đang xử lý",
+              "ai_blocked": "Chưa có biên tập AI", "media_failed": "Xuất media thất bại",
+              "fact_blocked": "Cần rà dữ kiện"}
     count = Counter(record["status"] for record in records)
     finished = count["ok"] + count["no_new"]
     with activity:
@@ -194,10 +256,20 @@ def automation_page():
             stat("Lượt có lỗi", count["error"], "Theo nhật ký thực thi")
     with results, st.container(border=True, key="panel_schedule_history"):
         section("Hoạt động gần đây")
+        recent_stage = next(iter(sorted(OUTPUTS.glob("task14_*/stage_status.json"), reverse=True)), None)
+        if recent_stage:
+            stage = read_json(recent_stage, {})
+            st.caption(f"Lần ghi trạng thái gần nhất · {stage.get('run_id', '')} · "
+                       f"{stage.get('current_stage', '')} · {stage.get('status', '')}")
+        last_success = next((row for row in records if row["status"] == "ok"), None)
+        if last_success:
+            st.caption("Lượt xuất thành công gần nhất · " + display_time(last_success.get("finished")))
         if records:
             rows = [
                 {"Chủ đề": row["topic"], "Trạng thái": labels.get(row["status"], row["status"]),
-                 "Tin mới": row["count"], "Bắt đầu": display_time(row.get("started")),
+                 "Run ID": row.get("run_id", "—"), "Giai đoạn": row.get("last_stage", "—"),
+                 "Tin mới": row["count"], "Trigger": display_time(row.get("trigger_at", row.get("started"))),
+                 "Bắt đầu": display_time(row.get("started")),
                  "Kết thúc": display_time(row.get("finished"))} for row in records
             ]
             st.dataframe(rows, hide_index=True, width="stretch", height=min(470, 38 + len(rows) * 35))
@@ -206,9 +278,19 @@ def automation_page():
         result = st.session_state.get("task14") or (records[0] if records else None)
         if result:
             state = result["status"]
-            st.html(chip(labels.get(state, state), "warn" if state == "error" else "green" if state == "ok" else "cyan"))
-            if result.get("error"):
-                st.error(result["error"])
+            error = result.get("error") or result.get("ai_error") or result.get("media_error")
+            st.html(chip(labels.get(state, state), "warn" if error else "green" if state == "ok" else "cyan"))
+            if error:
+                st.error(error)
+            if state in {"ai_blocked", "media_failed", "fact_blocked"} and result.get("run_id"):
+                folder = OUTPUTS / result["run_id"]
+                if folder.parent == OUTPUTS and (folder / "news.json").is_file():
+                    needs_ai = state in {"ai_blocked", "fact_blocked"}
+                    if st.session_state.get("automation_retry", {}).get("folder") == folder.name:
+                        st.caption(st.session_state.automation_retry["status"])
+                    run_action("automation_retry", "Tiếp tục lượt đã lưu",
+                               lambda log: task16.retry_export(folder, None, log, resume_edit=needs_ai),
+                               ":material/refresh:")
         log_view(st.session_state.get("log_task14", []))
 
 

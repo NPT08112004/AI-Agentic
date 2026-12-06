@@ -1,3 +1,4 @@
+import os
 import re
 
 from agents.editor_agent import EditorAgent
@@ -6,15 +7,18 @@ from agents.research_agent import ResearchAgent
 from dataclasses import replace
 from core.research_options import actual_keyword
 from core.ai_provider import AIProvider
+from core.fact_validator import validate_facts
+from core.pipeline import general_options
 from core.quality_checker import evaluate, has_media_evidence
-from core.rss_service import normalize, topic_for
+from core.rss_service import article_identity, normalize, topic_for
 from core.storage import new_run, timestamp, write_json
 
 BASE_STEPS = ["collect_news", "filter_news", "edit_news", "evaluate_quality"]
 MEDIA_STEPS = ["generate_audio", "generate_video"]
 
 
-RESEARCH_ROUTES = {"rss": "search_rss", "google-news": "search_google_news", "hybrid": "research_web"}
+RESEARCH_ROUTES = {"rss": "search_rss", "google-news": "search_google_news", "hybrid": "research_web",
+                   "general": "collect_general"}
 
 
 def research_steps(mode, crawl):
@@ -22,7 +26,7 @@ def research_steps(mode, crawl):
             "verify_sources", "evaluate_research", "edit_news", "evaluate_quality"]
 
 
-def plan_for(goal, ai, research=None, keyword=None, output=None):
+def plan_for(goal, ai, research=None, keyword=None, output=None, *, general=False):
     text = normalize(goal)
     count = re.search(r"\b([1-5]) (?:ban )?tin\b", text)
     formats = []
@@ -45,8 +49,8 @@ def plan_for(goal, ai, research=None, keyword=None, output=None):
     if research:
         subject = (keyword or actual_keyword(goal) or topic_for(goal)).strip()[:120]
         default_source = "rss" if normalize(subject) == normalize(topic_for(subject)) else "hybrid"
-        mode = default_source if research.mode == "auto" else research.mode
-        choices = list(RESEARCH_ROUTES) if research.mode == "auto" else [mode]
+        mode = "general" if general else (default_source if research.mode == "auto" else research.mode)
+        choices = ["rss", "google-news", "hybrid"] if not general and research.mode == "auto" else [mode]
         allowed_prefixes = [research_steps(source, crawl) for source in choices
                             for crawl in ([False, True] if source == "hybrid" and research.crawl else [False])]
         baseline = {"topic": subject, "count": research.count,
@@ -88,11 +92,17 @@ def run_controller(goal, log, voice=None, *, research=None, keyword=None, output
     goal = goal.strip()[:800]
     if not goal:
         raise ValueError("Cần nhập mục tiêu.")
-    ai = AIProvider(log, live=bool(research and research.live))
+    general = not keyword and bool(re.search(
+        r"\b(?:tin (?:tuc )?(?:moi )?bat ky|tin tong hop|general news)\b", normalize(goal)
+    ))
+    if general:
+        research = general_options(research)
+        keyword = "Tin tổng hợp"
+    ai = AIProvider(log, live=general or bool(research and research.live))
     log("Goal", goal)
     if research:
         ai.require_free_project()
-    plan = plan_for(goal, ai, research, keyword, output)
+    plan = plan_for(goal, ai, research, keyword, output, general=general)
     log("Generated Plan", plan)
     folder = new_run("task15")
     news, editor = NewsAgent(ai, log), EditorAgent(ai, log)
@@ -116,7 +126,7 @@ def run_controller(goal, log, voice=None, *, research=None, keyword=None, output
         return f"{len(state['articles'])} mục ứng viên · {mode}"
 
     def verify_sources():
-        state["selected"] = agent.select(topic, state["articles"])
+        state["selected"] = state["articles"] if general else agent.select(topic, state["articles"])
         return f"{len(state['selected'])} tin có đường dẫn nguồn"
 
     def read_public_articles():
@@ -133,13 +143,23 @@ def run_controller(goal, log, voice=None, *, research=None, keyword=None, output
 
     def edit_news():
         feedback = "Viết lại phần còn thiếu dựa trên nguồn. Giữ nguyên dữ kiện nguồn." if state["repair"] == "edit" else ""
+        if state["repair"] == "edit":
+            claims = state["edition"].get("fact_validation", {}).get("claims", [])
+            feedback += " Đối chiếu các dữ kiện: " + ", ".join(row["claim"] for row in claims if row["severity"] == "high")
         state["edition"] = editor.edit(topic, state["selected"], feedback, language=research.language if research else "vi")
         if research:
             state["edition"]["research"] = {"mode": state["source_mode"], "days": research.days,
                                              "language": research.language, "queries": list(agent.queries)}
+        state["edition"].update(
+            run_id=folder.name, category="general" if general else topic_for(topic),
+            ai_status="edited" if state["edition"]["editor"] == "AI" else "limited",
+            ai_error=getattr(ai, "last_error", None),
+        )
         return f"{len(state['edition']['items'])} bài đã biên tập"
 
     def evaluate_quality():
+        state["edition"]["fact_validation"] = validate_facts(state["edition"])
+        log("Kiểm tra dữ kiện", state["edition"]["fact_validation"]["status"])
         state["quality"] = evaluate(state["edition"], expected)
         log("Evaluation Score", f"{state['quality']['score']}/100")
         return state["quality"]["checks"]
@@ -167,10 +187,18 @@ def run_controller(goal, log, voice=None, *, research=None, keyword=None, output
             state["warnings"].append(f"Tiêu chí chưa đạt: {missing}.")
         return "Kết quả đã được tổng hợp"
 
+    def collect_general():
+        previous = state["articles"] if state["repair"] == "research" else []
+        seen = set().union(*(article_identity(item) for item in previous))
+        extra, state["source_mode"] = agent.general(seen)
+        state["articles"] = [{**item, "id": index} for index, item in enumerate((previous + extra)[:expected])]
+        return f"{len(state['articles'])} tin mới có dữ liệu"
+
     registry = {
         "collect_news": collect_news, "filter_news": filter_news, "edit_news": edit_news,
         "search_rss": lambda: acquire("rss"), "search_google_news": lambda: acquire("google-news"),
         "research_web": lambda: acquire("hybrid"), "crawl_article": read_public_articles,
+        "collect_general": collect_general,
         "verify_sources": verify_sources, "evaluate_research": evaluate_research,
         "evaluate_quality": evaluate_quality, "generate_audio": generate_audio,
         "generate_video": generate_video, "finish": finish,
@@ -179,6 +207,16 @@ def run_controller(goal, log, voice=None, *, research=None, keyword=None, output
     def execute(names):
         for name in names:
             log("Selected Tool", name)
+            if name in MEDIA_STEPS and state["edition"]["fact_validation"]["status"] == "BLOCKED":
+                state["warnings"].append("Dừng xuất media để xử lý dữ kiện nghiêm trọng.")
+                log("Execution Result", state["warnings"][-1])
+                continue
+            if name in MEDIA_STEPS and general and state["edition"]["ai_status"] != "edited":
+                message = state["edition"]["ai_error"] or "Biên tập AI chưa khả dụng."
+                if message not in state["warnings"]:
+                    state["warnings"].append(message)
+                log("Execution Result", message)
+                continue
             if name in MEDIA_STEPS and not has_media_evidence(state["edition"]):
                 state["warnings"].append(f"Bỏ qua {name} vì thiếu nội dung nguồn để tạo media.")
                 log("Execution Result", state["warnings"][-1])
@@ -201,7 +239,8 @@ def run_controller(goal, log, voice=None, *, research=None, keyword=None, output
         research and not checks.get("research_evidence", True)
     ):
         decision = "research"
-    elif quality["score"] < 80 or not checks["edited"] or not checks["format"]:
+    elif (quality["score"] < 80 or not checks["edited"] or not checks["format"]
+          or state["edition"]["fact_validation"]["status"] == "BLOCKED"):
         decision = "edit"
     else:
         decision = "continue"
@@ -215,7 +254,7 @@ def run_controller(goal, log, voice=None, *, research=None, keyword=None, output
         )
         decision = reflection["action"] if reflection else decision
     log("Decision", {"action": decision, "checks": checks})
-    if decision in {"research", "edit"}:
+    if decision in {"research", "edit"} and int(os.getenv("MAX_REPLAN_ROUNDS", "1")) > 0:
         state["repair"] = decision
         state["repairs"] = 1
         steps = [step for step in first_steps if step != "crawl_article"] if decision == "research" else first_steps[-2:]
@@ -233,12 +272,19 @@ def run_controller(goal, log, voice=None, *, research=None, keyword=None, output
         state["edition"]["research"]["quality"] = evaluate(state["edition"], expected)
         state["edition"]["ai_calls"] = ai.calls
     execute(media + ["finish"])
+    if state["edition"]["items"] and (not general or state["edition"]["ai_status"] == "edited"):
+        from services.publisher import export_bundle
+
+        try:
+            export_bundle(state["edition"], folder, log, output="text")
+        except RuntimeError as error:
+            state["warnings"].append(str(error))
     result = {
         "goal": goal, "plan": plan, "edition": state["edition"], "repairs": state["repairs"],
         "quality": evaluate(state["edition"], expected, media, state["files"]),
         "warnings": state["warnings"], "files": state["files"],
         "preview_media": requested_media if preview else [],
-        "folder": folder.name, "ai_calls": ai.calls, "ai_origins": sorted(ai.origins),
+        "folder": folder.name, "run_id": folder.name, "ai_calls": ai.calls, "ai_origins": sorted(ai.origins),
         "created_at": timestamp(),
     }
     log("Final Result", f"{folder.name} | {len(state['edition']['items'])} tin | {result['quality']['score']}/100")

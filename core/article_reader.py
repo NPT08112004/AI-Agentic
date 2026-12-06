@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
-from core.rss_service import plain
+from core.rss_service import plain, wait_for_domain
 
 BOT = "AI-News-Studio"
 MAX_PAGE = 350_000
@@ -23,6 +23,7 @@ def _read_public(url, limit):
     addresses = [ip for ip in addresses if ipaddress.ip_address(ip).is_global and not ipaddress.ip_address(ip).is_multicast]
     if not addresses:
         return 0, "", "", b""
+    wait_for_domain(url)
     connection = http.client.HTTPSConnection(parts.hostname, timeout=4)
     connection._create_connection = lambda _address, timeout, source: socket.create_connection(
         (addresses[0], 443), timeout, source
@@ -112,18 +113,35 @@ def crawl_article(url):
                 return {}
             parser = ArticleParser()
             encoding = re.search(r"charset=([\w-]+)", mime, re.I)
-            parser.feed(content.decode(encoding[1] if encoding else "utf-8", errors="replace"))
+            html = content.decode(encoding[1] if encoding else "utf-8", errors="replace")
+            parser.feed(html)
             records = [row for row in parser.structured if "article" in str(row.get("@type", "")).lower()]
             if any(str(row.get("isAccessibleForFree")).lower() == "false" for row in records):
                 return {}
             record = records[0] if records else {}
             declared = record.get("articleBody")
             full = isinstance(declared, str) and bool(declared.strip()) and str(record.get("isAccessibleForFree")).lower() == "true"
-            text = declared if full else " ".join(p for p in parser.paragraphs if len(p.strip()) >= 40)
+            text = declared
+            if not full:
+                from trafilatura import extract
+
+                text = extract(html, url=url, favor_precision=True, include_comments=False,
+                               include_tables=False) or ""
+                if len(text) < 160:
+                    from bs4 import BeautifulSoup
+
+                    soup = BeautifulSoup(html, "html.parser")
+                    text = " ".join(p.get_text(" ", strip=True) for p in soup.select("article p, main p"))
+                if len(text) < 160:
+                    text = " ".join(p for p in parser.paragraphs if len(p.strip()) >= 40)
             text = plain(text) or parser.meta.get("og:description", "")
             if not text.strip():
                 return {}
-            return {"url": url, "description": text[:620], "content_type": "full_article" if full else "partial_article",
+            author = record.get("author")
+            if isinstance(author, dict):
+                author = author.get("name")
+            return {"url": url, "description": text[:1600], "content_type": "full_article" if full else "partial_article",
+                    "author": parser.meta.get("author") or (author if isinstance(author, str) else None),
                     "published": parser.meta.get("article:published_time") or record.get("datePublished")}
     except (OSError, ValueError, LookupError, http.client.HTTPException):
         return {}

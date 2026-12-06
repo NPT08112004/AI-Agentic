@@ -54,6 +54,17 @@ def new_run(prefix):
     return path
 
 
+def update_stage(folder, stage, status="running", error=None):
+    path = folder / "stage_status.json"
+    state = read_json(path, {"run_id": folder.name, "stages": {}})
+    current = {"status": status, "updated_at": timestamp()}
+    if error:
+        current["error"] = str(error)
+    state.update(current_stage=stage, status=status)
+    state["stages"][stage] = current
+    write_json(path, state)
+
+
 class RunLog:
     def __init__(self, display=print):
         self.entries = []

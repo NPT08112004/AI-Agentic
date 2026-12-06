@@ -1,8 +1,10 @@
 import re
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+from threading import Lock
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import feedparser
@@ -20,6 +22,17 @@ KEYWORDS = {
     "Giáo dục": ("giáo dục", "học sinh", "sinh viên", "tuyển sinh", "đại học", "education"),
     "Thể thao": ("thể thao", "bóng đá", "cầu thủ", "trận đấu", "quần vợt", "football"),
 }
+_domain_lock = Lock()
+_domain_next = {}
+
+
+def wait_for_domain(url):
+    host = urlsplit(url).hostname
+    with _domain_lock:
+        now = time.monotonic()
+        slot = max(now, _domain_next.get(host, now))
+        _domain_next[host] = slot + 1
+    time.sleep(slot - now)
 
 
 class PlainText(HTMLParser):
@@ -65,6 +78,10 @@ def canonical_url(url):
         return ""
 
 
+def article_identity(item):
+    return {canonical_url(item["url"]), "title:" + normalize(item["title"])}
+
+
 def parse_feed(content, source, feed_url=""):
     parsed = feedparser.parse(content)
     news = []
@@ -75,9 +92,15 @@ def parse_feed(content, source, feed_url=""):
             continue
         date = entry.get("published_parsed")
         published = datetime(*date[:6], tzinfo=timezone.utc).isoformat() if date else None
+        bodies = (plain(part.get("value")) for part in entry.get("content", []))
+        body = next((value for value in bodies if len(value) >= 300), "")
+        author = plain(entry.get("author"))
         news.append({
-            "title": title[:280], "description": plain(entry.get("summary"))[:650],
+            "title": title[:280], "description": (body or plain(entry.get("summary")))[:1600],
             "url": url, "source": source, "published": published,
+            **({"feed_url": feed_url} if feed_url else {}),
+            **({"author": author} if author else {}),
+            **({"content_type": "full_article"} if body else {}),
         })
     return news
 
@@ -98,8 +121,12 @@ def read_feeds(feeds, log):
     def fetch(feed):
         source, url = feed
         try:
-            response = requests.get(url, timeout=(4, 8), headers={"User-Agent": "AI News Studio RSS Reader/1.0"})
+            wait_for_domain(url)
+            response = requests.get(url, timeout=(4, 8), allow_redirects=False,
+                                    headers={"User-Agent": "AI News Studio RSS Reader/1.0"})
             response.raise_for_status()
+            if response.status_code != 200:
+                return [], f"{source} | {url} | HTTP {response.status_code}"
             items = parse_feed(response.content, source, url)
             return items, f"{source} | {url} | {len(items)} tin"
         except requests.RequestException as error:
