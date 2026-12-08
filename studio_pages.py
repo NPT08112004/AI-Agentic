@@ -1,12 +1,13 @@
 import streamlit as st
 
+from agents.editor_agent import as_headline_digest, postcard_title
 from core.agentic_controller import run_controller
 from core.rss_service import TOPICS, canonical_url
 from core.pipeline import build_edition
 from core.quality_checker import can_export_headline_digest
 from core.storage import OUTPUTS, RunLog, read_json
 from scripts import task16
-from services.audio_service import ENGLISH_VOICE, VOICES
+from services.audio_service import ENGLISH_VOICE, PIPER_VOICE, VOICES, piper_available
 from services.publisher import INCOMPLETE, READY, facebook_config, publish_facebook
 from studio_ui import (
     CHECKS, TOOLS, chip, detail_list, display_time, empty, heading, latest_saved, log_view,
@@ -15,7 +16,8 @@ from studio_ui import (
 
 from studio_research import OUTPUTS as MEDIA_FORMATS, research_controls, show_research
 
-VOICE_LABELS = {"vi-VN-NamMinhNeural": "Nam Minh", "vi-VN-HoaiMyNeural": "Hoài My", ENGLISH_VOICE: "Aria"}
+VOICE_LABELS = {"vi-VN-NamMinhNeural": "Nam Minh", "vi-VN-HoaiMyNeural": "Hoài My", ENGLISH_VOICE: "Aria",
+                PIPER_VOICE: "Tiếng Việt cục bộ (Piper)"}
 
 
 def agentic_page(provider):
@@ -118,13 +120,16 @@ def show_trace(placeholder, entries, **options):
         placeholder.html(timeline)
 
 
-def reviewed_export(key, edition, voice, output, label):
+def reviewed_export(key, edition, voice, output, label, *, video_title=None):
+    postcard = output == "postcard"
     headline_digest = output != "text" and can_export_headline_digest(edition)
     if headline_digest:
         st.info("Nguồn cung cấp tiêu đề và liên kết. Video và lời đọc sẽ điểm tiêu đề kèm tên nguồn.")
-        label = "Xuất dạng điểm tiêu đề"
+        if not postcard:
+            label = "Xuất dạng điểm tiêu đề"
     return run_action(key, label, lambda log: task16.export_edition(
-        edition, voice, log, output=output, headline_digest=headline_digest
+        edition, voice, log, output="video" if postcard else output, headline_digest=headline_digest,
+        postcard=postcard, video_title=video_title,
     ), ":material/download:")
 
 
@@ -132,7 +137,8 @@ def media_page():
     heading("Nhiệm vụ 16", "Media Studio", "Tạo bản tin đa phương tiện, xem trước và tải file để đăng.")
     keyword, options, _ = research_controls("media", "Trí tuệ nhân tạo")
     if options:
-        output = st.selectbox("Định dạng xuất", ["both", "audio", "video", "text"], format_func=MEDIA_FORMATS.get)
+        formats = {**MEDIA_FORMATS, "postcard": "Video postcard · Tóm tắt tin"}
+        output = st.selectbox("Định dạng xuất", ["both", "audio", "video", "postcard", "text"], format_func=formats.get)
     with st.container(border=True, key="panel_media_controls"):
         topic_col, voice_col, action_col = st.columns([1.15, 1.15, 1], vertical_alignment="bottom")
         with topic_col:
@@ -140,7 +146,8 @@ def media_page():
             if options:
                 st.text(topic or "Nhập từ khóa")
         with voice_col:
-            voices = (ENGLISH_VOICE,) if options and options.language == "en" else VOICES
+            vietnamese = (*VOICES, PIPER_VOICE) if piper_available() else VOICES
+            voices = (ENGLISH_VOICE,) if options and options.language == "en" else vietnamese
             voice = st.selectbox("Giọng đọc", voices, format_func=VOICE_LABELS.get)
         with action_col:
             created = None
@@ -162,8 +169,15 @@ def media_page():
             if draft["items"]:
                 if output != "text":
                     st.info("Đã thu thập tin. Chọn nút xuất bên dưới để tạo tệp media, rồi xem kết quả trong Thư viện bản tin.")
-                export_voice = ENGLISH_VOICE if draft["research"]["language"] == "en" else voice if voice in VOICES else VOICES[0]
-                created = reviewed_export("task16", draft, export_voice, output, "Xuất bản tin đã duyệt")
+                export_voice = voice
+                video_title = None
+                label = "Xuất bản tin đã duyệt"
+                if output == "postcard":
+                    preview_edition = as_headline_digest(draft) if can_export_headline_digest(draft) else draft
+                    video_title = st.text_input("Tựa đề video", value=postcard_title(preview_edition), max_chars=100,
+                                                key=f"postcard_title_{draft.get('created_at')}_{draft['topic']}")
+                    label = "Tạo video postcard"
+                created = reviewed_export("task16", draft, export_voice, output, label, video_title=video_title)
             else:
                 st.warning("Không có tin khớp từ khóa và bộ lọc hiện tại.")
     elif options and draft:
@@ -190,7 +204,7 @@ def media_page():
             def run_label(name):
                 path, edition = runs[name]
                 status = "MP4" if (path / "video.mp4").is_file() else "MP3" if (path / "podcast.mp3").is_file() else "Văn bản"
-                return f"{edition['topic']} · {display_time(edition.get('created_at'), '%d/%m %H:%M')} · {status}"
+                return f"{edition.get('postcard_title') or edition['topic']} · {display_time(edition.get('created_at'), '%d/%m %H:%M')} · {status}"
 
             selected = st.selectbox("Lượt xuất đã lưu", list(runs), key="studio_media_run", format_func=run_label)
             folder, edition = runs[selected]
@@ -199,10 +213,12 @@ def media_page():
                 st.html(chip("Điểm tiêu đề", "violet"))
             metadata = read_json(folder / "audio_metadata.json", {})
             detail_list((("Số tin", len(edition["items"])), ("Giọng đọc", VOICE_LABELS.get(metadata.get("voice"), "—"))))
-            slides = sorted(folder.glob("slide_*.png"))
+            cover = folder / "postcard_cover.png"
+            slides = ([cover] if cover.is_file() else []) + sorted(folder.glob("slide_*.png"))
             if slides:
                 number = st.selectbox("Slide bản tin", range(len(slides)), key=f"slide_{selected}",
-                                      format_func=lambda index: f"Tin {index + 1}")
+                                      format_func=lambda index: "Tựa đề" if slides[index] == cover
+                                      else f"Tin {index + (0 if cover.is_file() else 1)}")
                 st.image(str(slides[number]), width="stretch")
         else:
             st.caption("Lượt xuất xuất hiện ở đây sau khi tạo bản tin.")
@@ -250,7 +266,8 @@ def media_page():
                 else:
                     st.html(chip(INCOMPLETE, "warn"))
             current = st.session_state.get("task16", {})
-            if current.get("folder") == selected and current.get("error"):
+            stage = read_json(folder / "stage_status.json", {})
+            if current.get("folder") == selected and current.get("error") and stage.get("status") != "completed":
                 st.error(current["error"])
             requested = edition.get("media_output", "text")
             if edition.get("fact_validation", {}).get("status") == "BLOCKED":
@@ -278,6 +295,14 @@ def media_page():
                 if retry:
                     st.session_state.task16 = retry
                     st.rerun()
+                if (piper_available() and edition.get("research", {}).get("language", "vi") == "vi"
+                        and manifest.get("requested_voice") != PIPER_VOICE):
+                    st.caption("Đổi sang Piper sẽ tạo lại toàn bộ giọng đọc để giữ giọng nhất quán.")
+                    local = run_action("task16_retry_piper", "Tạo giọng đọc bằng Piper",
+                                       lambda log: task16.retry_export(folder, PIPER_VOICE, log), ":material/mic:")
+                    if local:
+                        st.session_state.task16 = local
+                        st.rerun()
             elif not video.is_file() and not podcast.is_file() and can_export_headline_digest(edition):
                 saved_output = edition.get("media_output", "both")
                 if saved_output != "text":

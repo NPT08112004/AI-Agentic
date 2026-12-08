@@ -176,7 +176,8 @@ def test_automation_once_and_no_calls_when_seen(demo, monkeypatch):
     assert len(task14.history()) == 2
 
 
-def test_media_output_with_local_audio(demo, monkeypatch):
+@pytest.mark.parametrize("postcard", [False, True])
+def test_media_output_with_local_audio(demo, monkeypatch, postcard):
     async def fake_tts(lines, tracks, voice):
         for target in tracks:
             audio_service.ffmpeg(
@@ -187,12 +188,19 @@ def test_media_output_with_local_audio(demo, monkeypatch):
 
     monkeypatch.setenv("VIDEO_SMALL", "true")
     monkeypatch.setattr(audio_service, "synthesize", fake_tts)
-    result = task16.run("Trí tuệ nhân tạo", log=quiet())
+    result = task16.run("Trí tuệ nhân tạo", log=quiet(), postcard=postcard,
+                        video_title="Những điểm chính về AI" if postcard else None)
     folder = demo / result["folder"]
     assert result["status"] == publisher.READY
     for name in ("news.json", "script.txt", "caption.txt", "sources.txt", "podcast.mp3", "video.mp4", "execution_log.json"):
         assert (folder / name).stat().st_size > 0
     assert len(list(folder.glob("slide_*.png"))) == 5
+    assert (folder / "postcard_cover.png").is_file() == postcard
+    if postcard:
+        edition = result["edition"]
+        assert edition["postcard_title"] == "Những điểm chính về AI"
+        assert edition["podcast_script"][0] == "Những điểm chính về AI."
+        assert all(item["slide"] in item["narration"] for item in edition["items"])
     audio_service.ffmpeg("-i", "video.mp4", "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-", cwd=folder)
 
 

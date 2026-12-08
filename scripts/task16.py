@@ -2,7 +2,7 @@ import argparse
 
 from core.research_options import add_research_args, research_options
 
-from agents.editor_agent import EditorAgent, as_headline_digest
+from agents.editor_agent import EditorAgent, as_headline_digest, as_video_postcard
 from core.ai_provider import AIProvider
 from core.pipeline import build_edition
 from core.quality_checker import can_export_headline_digest, evaluate
@@ -11,18 +11,22 @@ from services.publisher import INCOMPLETE, READY, export_bundle, publish_faceboo
 
 
 def run(topic=None, voice=None, log=None, *, research=None, output="both", headline_digest=False, shuffle=False,
-        include_post=True):
+        include_post=True, postcard=False, video_title=None):
     log = log or RunLog()
     edition = build_edition(topic, log, research=research, shuffle=shuffle)
     edition["include_post"] = include_post
-    return export_edition(edition, voice, log, output=output, headline_digest=headline_digest)
+    return export_edition(edition, voice, log, output=output, headline_digest=headline_digest,
+                          postcard=postcard, video_title=video_title)
 
 
-def export_edition(edition, voice, log, *, output="both", headline_digest=False, folder=None, resume_media=False):
+def export_edition(edition, voice, log, *, output="both", headline_digest=False, folder=None, resume_media=False,
+                   postcard=False, video_title=None):
     folder = folder or new_run("task16")
     result = {**edition, "run_id": folder.name, "media_output": output}
     if headline_digest and output != "text" and can_export_headline_digest(result):
         result = as_headline_digest(result)
+    if postcard or result.get("video_style") == "postcard":
+        result = as_video_postcard(result, video_title or result.get("postcard_title"))
     try:
         export_bundle(result, folder, log, voice, output=output, resume=resume_media)
     except (RuntimeError, OSError) as error:
@@ -81,6 +85,8 @@ def main():
     parser.add_argument("--headline-digest", action="store_true",
                         help="Xuất dạng điểm tiêu đề khi RSS chỉ cung cấp tiêu đề và nguồn.")
     parser.add_argument("--output", choices=("both", "audio", "video", "text"))
+    parser.add_argument("--postcard", action="store_true", help="Video tóm tắt có tựa đề mở đầu.")
+    parser.add_argument("--video-title", help="Tựa đề của video postcard.")
     parser.add_argument("--shuffle", action="store_true", help="Xáo thứ tự các ứng viên mới hợp lệ.")
     parser.add_argument("--no-post", action="store_true", help="Không tạo tệp bài đăng.")
     parser.add_argument("--retry-run", help="Tên lượt task14_* hoặc task16_* cần xuất lại.")
@@ -88,6 +94,10 @@ def main():
     parser.add_argument("--publish-run", help="Tên thư mục task16_* đã tạo")
     add_research_args(parser)
     args = parser.parse_args()
+    if (args.postcard or args.video_title) and (args.retry_run or args.publish_run or args.output in {"audio", "text"}):
+        parser.error("Tựa đề và video postcard chỉ dùng khi tạo lượt xuất video mới.")
+    if args.video_title and not args.postcard:
+        parser.error("--video-title cần --postcard.")
     if args.resume_edit and not args.retry_run:
         parser.error("--resume-edit cần --retry-run.")
     try:
@@ -123,8 +133,9 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     else:
-        result = run(args.topic, args.voice, log, research=research, output=args.output or "both",
-                     headline_digest=args.headline_digest, shuffle=args.shuffle, include_post=not args.no_post)
+        result = run(args.topic, args.voice, log, research=research, output=args.output or ("video" if args.postcard else "both"),
+                     headline_digest=args.headline_digest, shuffle=args.shuffle, include_post=not args.no_post,
+                     postcard=args.postcard, video_title=args.video_title)
     print(f"{OUTPUTS / result['folder']} | {result['status']}")
     raise SystemExit(1 if result.get("error") else 0)
 

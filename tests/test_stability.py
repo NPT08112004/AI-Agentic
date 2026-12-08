@@ -186,3 +186,31 @@ def test_invalid_model_json_retries_within_existing_budget(tmp_path, monkeypatch
     assert ai.calls == 2
     assert ai.ask("fixture", {}, lambda result: result.get("ok")) == {"ok": True}
     assert ai.calls == 2
+
+
+def test_edge_failure_before_audio_uses_one_local_voice(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENABLE_AUDIO_RESUME", "true")
+    monkeypatch.setattr(audio_service, "piper_available", lambda: True)
+    model = tmp_path / "test.onnx"
+    model.touch()
+    model.with_suffix(".onnx.json").touch()
+    monkeypatch.setattr(audio_service, "PIPER_MODEL", model)
+    monkeypatch.setattr(audio_service, "audio_duration", lambda path: 1 if path.is_file() else 0)
+    calls = []
+
+    async def synth(lines, targets, voice):
+        calls.append(voice)
+        if voice != audio_service.PIPER_VOICE:
+            raise audio_service.EdgeSpeechUnavailable("Edge closed")
+        targets[0].write_bytes(b"local track")
+        return voice
+
+    monkeypatch.setattr(audio_service, "synthesize", synth)
+    monkeypatch.setattr(audio_service, "ffmpeg", lambda *args, cwd: (cwd / "podcast.tmp.mp3").write_bytes(b"podcast"))
+    edition = {"items": [{}], "podcast_script": ["intro", "news", "outro"]}
+    podcast, tracks = audio_service.make_audio(edition, tmp_path, audio_service.VOICES[0])
+    manifest = read_json(tmp_path / "audio_segments" / "manifest.json")
+    assert calls == [audio_service.VOICES[0]] + [audio_service.PIPER_VOICE] * 3
+    assert len(tracks) == 3 and all(row["voice"] == audio_service.PIPER_VOICE for row in manifest["segments"])
+    assert audio_service.make_audio(edition, tmp_path, audio_service.VOICES[0]) == (podcast, tracks)
+    assert len(calls) == 4

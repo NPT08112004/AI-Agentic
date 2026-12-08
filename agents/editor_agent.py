@@ -51,6 +51,45 @@ def as_headline_digest(edition):
     }
 
 
+def postcard_title(edition):
+    title = edition.get("title") or edition["topic"]
+    generic = {"tin tổng hợp", "tin tức tổng hợp", "bản tin tổng hợp", "general news", "news roundup"}
+    if title.strip().casefold() in generic and edition.get("items"):
+        first = edition["items"][0]
+        english = edition.get("research", {}).get("language") == "en"
+        suffix = (" and other stories" if english else " và các tin khác") if len(edition["items"]) > 1 else ""
+        return shorten(first.get("headline") or first["title"], width=100 - len(suffix), placeholder="…") + suffix
+    if title.strip().casefold() == edition["topic"].strip().casefold():
+        english = edition.get("research", {}).get("language") == "en"
+        label = ("Headline roundup" if english else "Điểm tiêu đề") if edition.get(
+            "media_kind") == "headline_digest" else ("News brief" if english else "Tin chính")
+        title = f"{label}: {title}"
+    return shorten(title, width=100, placeholder="…")
+
+
+def as_video_postcard(edition, title=None):
+    title = shorten((title or "").strip(), width=100, placeholder="…") or postcard_title(edition)
+    english = edition.get("research", {}).get("language") == "en"
+    headline_only = edition.get("media_kind") == "headline_digest"
+    label = ("Headlines from the cited sources." if english else "Điểm tiêu đề từ các nguồn tham khảo.") if headline_only else ""
+    intro = f"{title}. {label}".strip()
+    outro = "See the source links in the references." if english else "Xem các liên kết nguồn trong phần tham khảo."
+    points = []
+    for item in edition["items"]:
+        if headline_only or item.get("verification_status") == "headline_only":
+            point = "Headline only." if english else "Nguồn chỉ cung cấp tiêu đề."
+            narration = f"{item['source']}. {item['title']}. {point}"
+        else:
+            point = item.get("slide") or item.get("summary") or item["title"]
+            narration = f"{item['headline']}. {point}"
+        points.append({**item, "slide": point, "narration": narration})
+    return {
+        **edition, "video_style": "postcard", "postcard_title": title, "intro": intro, "outro": outro,
+        "items": points, "podcast_script": [intro, *(item["narration"] for item in points), outro],
+        "video_script": [{"slide": item["slide"], "narration": item["narration"]} for item in points],
+    }
+
+
 class EditorAgent:
     def __init__(self, ai, log):
         self.ai, self.log = ai, log
@@ -63,6 +102,7 @@ class EditorAgent:
             f'Biên tập bằng {language_name}. Chỉ dựa vào tiêu đề và nội dung nguồn được cung cấp. '
             'Ghi rõ nếu nguồn chỉ có tiêu đề, không tuyên bố đã đọc toàn bài. '
             'Không thêm thông tin, con số hay nguồn. Giữ đúng thứ tự id. '
+            'title là tựa đề chung ngắn và cụ thể cho bản tin, phản ánh các nội dung đã chọn. '
             'Mỗi summary khoảng 45 đến 55 từ, slide tối đa 35 từ. narration là lời đọc cho tin. '
             'Mỗi hashtag bắt đầu bằng #, theo sau là chữ, số hoặc dấu gạch dưới. '
             'Dùng dạng #TinTuc hoặc #CongNghe, không dùng dấu gạch ngang hay khoảng trắng. '

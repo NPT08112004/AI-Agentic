@@ -6,16 +6,57 @@ import re
 import shutil
 import subprocess
 import time
+import wave
+from functools import lru_cache
+from importlib.util import find_spec
+from threading import Lock
 
 import aiohttp
 import edge_tts
 import imageio_ffmpeg
 
 from core.ai_provider import flag
-from core.storage import read_json, timestamp, write_json
+from core.storage import DATA, read_json, timestamp, write_json
 
 VOICES = ("vi-VN-NamMinhNeural", "vi-VN-HoaiMyNeural")
 ENGLISH_VOICE = "en-US-AriaNeural"
+PIPER_VOICE = "piper:vi_VN-vais1000-medium"
+PIPER_MODEL = DATA / "cache" / "piper" / "vi_VN-vais1000-medium.onnx"
+_piper_lock = Lock()
+
+
+class EdgeSpeechUnavailable(RuntimeError):
+    pass
+
+
+def piper_available():
+    return (PIPER_MODEL.is_file() and PIPER_MODEL.with_suffix(".onnx.json").is_file()
+            and find_spec("piper") is not None)
+
+
+@lru_cache(maxsize=1)
+def local_piper(model, modification_time):
+    from piper import PiperVoice
+
+    return PiperVoice.load(model)
+
+
+def synthesize_piper(text, target):
+    if not piper_available():
+        raise RuntimeError("Chưa cài Piper hoặc chưa tải giọng đọc tiếng Việt.")
+    wav_path = target.with_suffix(".wav")
+    try:
+        try:
+            with _piper_lock:
+                model = local_piper(str(PIPER_MODEL), PIPER_MODEL.stat().st_mtime_ns)
+                with wave.open(str(wav_path), "wb") as output:
+                    model.synthesize_wav(text, output)
+        except Exception as error:
+            raise RuntimeError(f"Piper không tạo được giọng đọc ({type(error).__name__}).") from error
+        ffmpeg("-i", wav_path.name, "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame",
+               "-b:a", "48k", target.name, cwd=target.parent)
+    finally:
+        wav_path.unlink(missing_ok=True)
 
 
 def ffmpeg(*args, cwd, loglevel="error"):
@@ -37,6 +78,10 @@ def concat_list(path, names):
 
 
 async def synthesize(lines, targets, requested_voice):
+    if requested_voice == PIPER_VOICE:
+        for text, target in zip(lines, targets):
+            synthesize_piper(text, target)
+        return requested_voice
     transient = (TimeoutError, aiohttp.ClientConnectionError, edge_tts.exceptions.ConnectionClosedBeforeAudio)
     for index, (text, target) in enumerate(zip(lines, targets)):
         if index:
@@ -51,7 +96,8 @@ async def synthesize(lines, targets, requested_voice):
                     isinstance(error, aiohttp.ClientResponseError) and (error.status == 429 or error.status >= 500)
                 )
                 if not retryable or attempt == 2:
-                    raise RuntimeError(f"Edge TTS không tạo được giọng đọc ({type(error).__name__}).") from error
+                    failure = EdgeSpeechUnavailable if retryable else RuntimeError
+                    raise failure(f"Edge TTS không tạo được giọng đọc ({type(error).__name__}).") from error
                 await asyncio.sleep(4 * (attempt + 1))
     return requested_voice
 
@@ -91,6 +137,9 @@ def checkpoint_audio(lines, folder, speaker):
         text_hash = hashlib.sha256(" ".join(line.split()).encode()).hexdigest()
         settings = {"text_hash": text_hash, "requested_voice": speaker, "rate": "+0%", "pitch": "+0Hz",
                     "audio_format": "mp3"}
+        if speaker == PIPER_VOICE and piper_available():
+            settings["model_version"] = [PIPER_MODEL.stat().st_mtime_ns,
+                                         PIPER_MODEL.with_suffix(".onnx.json").stat().st_mtime_ns]
         kind = "intro" if index == 0 else "outro" if index == len(lines) - 1 else "news"
         fingerprint = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:16]
         path = segments / f"{index:02d}_{kind}_{fingerprint}.mp3"
@@ -128,7 +177,8 @@ def checkpoint_audio(lines, folder, speaker):
         record.update(status="running", attempts=record["attempts"] + 1, duration=None, completed_at=None, error=None)
         write_json(manifest_path, manifest)
         try:
-            time.sleep(max(0, 2 - (time.monotonic() - last_render)))
+            if speaker != PIPER_VOICE:
+                time.sleep(max(0, 2 - (time.monotonic() - last_render)))
             actual = asyncio.run(asyncio.wait_for(synthesize([line], [temp], effective or speaker), timeout=100))
             last_render = time.monotonic()
             if effective and actual != effective:
@@ -164,7 +214,17 @@ def make_audio(edition, folder, voice=None):
     metadata = folder / "audio_metadata.json"
     cache = read_json(metadata, {})
     if flag("ENABLE_AUDIO_RESUME", "true"):
-        tracks, actual_voice = checkpoint_audio(lines, folder, speaker)
+        checkpoint_voice = speaker
+        if cache.get("requested_voice") == speaker and cache.get("voice") == PIPER_VOICE and piper_available():
+            checkpoint_voice = PIPER_VOICE
+        try:
+            tracks, actual_voice = checkpoint_audio(lines, folder, checkpoint_voice)
+        except EdgeSpeechUnavailable:
+            manifest = read_json(folder / "audio_segments" / "manifest.json", {})
+            if (not speaker.startswith("vi-VN-") or not piper_available()
+                    or any(row["status"] in {"completed", "reused"} for row in manifest.get("segments", []))):
+                raise
+            tracks, actual_voice = checkpoint_audio(lines, folder, PIPER_VOICE)
         track_names = [track.relative_to(folder).as_posix() for track in tracks]
         signatures = [[track.name, track.stat().st_mtime_ns, track.stat().st_size] for track in tracks]
         if cache.get("segments") == signatures and audio_duration(podcast):

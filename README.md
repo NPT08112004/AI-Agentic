@@ -79,6 +79,17 @@ Streamlit dùng để thao tác và xem kết quả. Scheduler Nhiệm vụ 14 c
 - [Báo cáo 15 · Agentic AI](docs/NHIEM_VU_15.md)
 - [Báo cáo 16 · Video và podcast](docs/NHIEM_VU_16.md)
 
+## Giọng đọc tiếng Việt cục bộ
+
+Media Studio có thể dùng Piper khi Edge TTS mất kết nối. Cài thêm một lần trong môi trường ảo của dự án.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install "piper-tts>=1.3,<2"
+.\.venv\Scripts\python.exe -m piper.download_voices --download-dir data/cache/piper vi_VN-vais1000-medium
+```
+
+Chọn **Tiếng Việt cục bộ (Piper)** trong danh sách giọng đọc hoặc bấm **Tạo giọng đọc bằng Piper** tại lượt xuất đã lưu. Ứng dụng có thể chuyển tự động nếu Edge TTS lỗi trước khi có đoạn hoàn chỉnh. Nếu đã lưu audio từ Edge TTS, hãy chọn Piper khi muốn tạo lại toàn bộ giọng đọc bằng cùng một giọng. Model tiếng Việt dùng bộ dữ liệu VAIS 1000. [Thẻ model và thông tin bộ dữ liệu](https://huggingface.co/rhasspy/piper-voices/blob/main/vi/vi_VN/vais1000/medium/MODEL_CARD).
+
 ## Công nghệ sử dụng
 
 | Phần | Công nghệ |

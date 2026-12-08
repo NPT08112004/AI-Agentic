@@ -75,6 +75,19 @@ def make_slide(article, number, count, path, width, height):
     image.save(path)
 
 
+def make_postcard_cover(edition, path, width, height):
+    scale = width / 720
+    image = Image.new("RGB", (width, height), "#101a2c")
+    draw = ImageDraw.Draw(image)
+    margin = round(55 * scale)
+    draw.rectangle((0, 0, width, round(12 * scale)), fill="#45e1c5")
+    draw.text((margin, round(108 * scale)), "AI NEWS STUDIO", fill="#45e1c5",
+              font=load_font(round(28 * scale), True))
+    draw_lines(draw, edition["postcard_title"], (margin, round(375 * scale)), width - 2 * margin,
+               load_font(round(66 * scale), True), "#f7faff", 6)
+    image.save(path)
+
+
 def make_video(edition, folder, tracks):
     width, height = (540, 960) if flag("VIDEO_SMALL") else (720, 1280)
     articles = edition["items"]
@@ -83,9 +96,13 @@ def make_video(edition, folder, tracks):
     slides = [f"slide_{number:02}.png" for number in range(1, len(articles) + 1)]
     for number, (article, slide) in enumerate(zip(articles, slides), 1):
         make_slide(article, number, len(articles), folder / slide, width, height)
+    opening = slides[0]
+    if edition.get("video_style") == "postcard":
+        opening = "postcard_cover.png"
+        make_postcard_cover(edition, folder / opening, width, height)
     parts = []
     elapsed, rendered = 0.0, 0
-    for number, (slide, track) in enumerate(zip([slides[0], *slides, slides[-1]], tracks)):
+    for number, (slide, track) in enumerate(zip([opening, *slides, slides[-1]], tracks)):
         info = ffmpeg("-i", track.relative_to(folder).as_posix(), "-f", "null", "-", cwd=folder, loglevel="info")
         duration = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", info)
         if not duration:

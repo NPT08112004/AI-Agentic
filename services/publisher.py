@@ -60,11 +60,14 @@ def export_bundle(edition, folder, log, voice=None, *, output="both", resume=Fal
                 raise RuntimeError("Nguồn chỉ có tiêu đề. Có thể xuất dạng điểm tiêu đề hoặc dùng Hybrid để tìm thêm mô tả.")
             else:
                 raise RuntimeError("Thiếu tiêu đề hoặc đường dẫn nguồn hợp lệ để tạo media.")
-        log("Media", "Tạo podcast bằng Edge TTS và FFmpeg.")
+        log("Media", "Tổng hợp giọng đọc và ghép podcast bằng FFmpeg.")
         had_podcast = (folder / "podcast.mp3").is_file()
         stage = "audio"
         update_stage(folder, stage)
         podcast, tracks = make_audio(edition, folder, voice)
+        metadata = read_json(folder / "audio_metadata.json", {})
+        if metadata.get("voice", "").startswith("piper:"):
+            log("Media", "Giọng đọc tiếng Việt được tổng hợp cục bộ bằng Piper.")
         log("Media", f"Đã tạo {podcast.name}.")
         update_stage(folder, stage, "completed")
         if output in {"video", "both"}:
